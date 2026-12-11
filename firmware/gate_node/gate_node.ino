@@ -29,6 +29,12 @@
 // ── Pin PN532 I2C ─────────────────────────────────────────────
 #define SDA_PIN 21
 #define SCL_PIN 22
+// IRQ/RST tidak disambung di wiring gate (hanya SDA/SCL/VCC/GND).
+// Konstruktor Adafruit_PN532(irq, reset) WAJIB diisi nomor pin; jangan
+// pernah isi dengan SDA/SCL — begin() men-toggle pin reset sebagai GPIO
+// dan itu mematikan bus I2C (gejala: "PN532 gagal" terus-menerus).
+#define PN532_IRQ 27
+#define PN532_RST 32
 
 // ── Pin Servo & LED ───────────────────────────────────────────
 #define SERVO_PIN     13
@@ -58,8 +64,11 @@
 #define CMD_HEARTBEAT 0x07  // Gate -> RPi: heartbeat
 
 #define HEARTBEAT_INTERVAL 30000  // 30 detik
+// Samakan dengan TAILGATING_WINDOW_SEC di anomaly.py:28 (30 detik).
+// Tap UID yang sama sebelum jendela ini habis = tailgating di server.
+#define RETAP_COOLDOWN_MS 30000
 
-Adafruit_PN532 nfc(SDA_PIN, SCL_PIN);
+Adafruit_PN532 nfc(PN532_IRQ, PN532_RST);
 Servo gateServo;
 
 bool waitingResponse = false;
@@ -68,6 +77,31 @@ unsigned long tapSentAt = 0;
 unsigned long lastHeartbeat = 0;
 int  retryCount  = 0;
 String lastPacket = "";
+
+// ── Debounce kartu ────────────────────────────────────────────
+// Satu penempatan kartu = satu tap. Kartu dianggap dicabut hanya setelah
+// beberapa kali gagal baca berturut-turut. Tap kedua < 30 detik memicu
+// TAILGATING (anomaly.py:28) yang berujung lockdown gate.
+#define MISS_RESET      3      // 3 kali gagal baca berturut = kartu dicabut
+// Polling NFC sengaja cepat: kalau timeout-nya 500ms, tap-angkat cepat
+// tidak pernah terdeteksi sebagai "kartu diangkat" (butuh 4x500ms).
+#define NFC_READ_TIMEOUT_MS 150
+
+uint8_t       pendingUid[4] = {0};   // UID yang sedang menunggu RESP
+uint8_t       lastUid[4]    = {0};
+bool          cardPresent   = false; // kartu terakhir masih menempel?
+unsigned long lastUidMs     = 0;
+uint8_t       missCount     = 0;
+
+// UID tap terakhir yang benar-benar dikirim — penjaga tailgating 30 detik
+uint8_t       lastTapUid[4] = {0};
+bool          haveLastTap   = false;
+unsigned long lastTapMs     = 0;
+unsigned long lastHeldLog   = 0;
+
+// ── Servo non-blocking ────────────────────────────────────────
+bool          servoOpen     = false;
+unsigned long servoOpenedAt = 0;
 
 
 uint16_t crc16(uint8_t *data, uint8_t len) {
@@ -82,13 +116,18 @@ uint16_t crc16(uint8_t *data, uint8_t len) {
 
 
 String buildHeartbeatPacket() {
-  // Format: CMD + GATE_ID + isLocked + 00 + 0000 + CRC
+  // Format: CMD + GATE_ID + GATE_ID + isLocked + 00 + 0000 + CRC
   uint8_t pkt[12] = {0};
   pkt[0] = CMD_HEARTBEAT;
   pkt[1] = GATE_ID;
-  pkt[2] = isLocked ? 0x01 : 0x00;  // status gate
-  // byte 3-5 padding 0x00
-  pkt[6] = 0x00;  // hop count = 0 (heartbeat tidak di-relay)
+  // Byte 2 ikut GATE_ID supaya gateway yang dedup per uid32 tidak
+  // menganggap heartbeat dua gate berbeda sebagai duplikat.
+  pkt[2] = GATE_ID;
+  pkt[3] = isLocked ? 0x01 : 0x00;  // status gate
+  // byte 4-5 padding 0x00
+  // Hop diisi MAX_HOP: dengan 0, relay membuangnya (relay_node.ino:231)
+  // sehingga gateway tidak pernah menerima heartbeat kalau lewat relay.
+  pkt[6] = MAX_HOP;
   pkt[7] = 0x00;
   uint16_t ts = (millis() / 1000) % 65535;
   pkt[8]  = (ts >> 8) & 0xFF;
@@ -134,9 +173,18 @@ void openGate() {
   gateServo.write(SERVO_OPEN);
   digitalWrite(LED_GREEN, HIGH);
   digitalWrite(LED_RED,   LOW);
-  delay(SERVO_OPEN_MS);
+  servoOpen     = true;
+  servoOpenedAt = millis();
+}
+
+// Dipanggil setiap loop: menutup servo saat waktunya, tanpa memblokir
+// penerimaan LoRa (LOCKDOWN/UNLOCK tetap bisa masuk saat gate terbuka).
+void serviceServo() {
+  if (!servoOpen) return;
+  if (millis() - servoOpenedAt < SERVO_OPEN_MS) return;
   gateServo.write(SERVO_CLOSE);
   digitalWrite(LED_GREEN, LOW);
+  servoOpen = false;
   Serial.println("[SERVO] Tutup");
 }
 
@@ -157,6 +205,15 @@ void denyGate() {
   for (int i = 0; i < 3; i++) {
     digitalWrite(LED_RED, HIGH); delay(200);
     digitalWrite(LED_RED, LOW);  delay(200);
+  }
+}
+
+// Kartu yang sama tap ulang sebelum cooldown — seperti gate transit:
+// "sudah tap", bukan ditolak. Cukup kedip merah dua kali.
+void alreadyTappedFeedback() {
+  for (int i = 0; i < 2; i++) {
+    digitalWrite(LED_RED, HIGH); delay(120);
+    digitalWrite(LED_RED, LOW);  delay(120);
   }
 }
 
@@ -186,14 +243,40 @@ void checkLoRaResponse() {
   // Abaikan packet yang bukan untuk gate ini
   if (gateId != GATE_ID) return;
 
-  Serial.printf("[RX] cmd=0x%02X gate=%d\n", cmd, gateId);
+  // Hanya RESP untuk UID yang sedang ditunggu yang dianggap sah.
+  // Tanpa ini, RESP telat milik UID lain bisa membuka gate untuk orang lain.
+  bool uidMatch = (memcmp(pkt + 2, pendingUid, 4) == 0);
 
-  unsigned long latency = millis() - tapSentAt;
-  Serial.printf("[LATENCY] gate=%d ms=%lu\n", GATE_ID, latency);
-  if      (cmd == CMD_RESP_OK)   { waitingResponse = false; isLocked = false; lastPacket = ""; retryCount = 0; openGate(); }
-  else if (cmd == CMD_RESP_DENY) { waitingResponse = false; lastPacket = ""; retryCount = 0; denyGate(); }
-  else if (cmd == CMD_LOCKDOWN)  { isLocked = true;  lockdownFeedback(); }
-  else if (cmd == CMD_UNLOCK)    { isLocked = false; unlockFeedback(); }
+  if (cmd == CMD_LOCKDOWN) {
+    Serial.printf("[RX] LOCKDOWN gate=%d\n", gateId);
+    isLocked = true;
+    lockdownFeedback();
+    return;
+  }
+  if (cmd == CMD_UNLOCK) {
+    Serial.printf("[RX] UNLOCK gate=%d\n", gateId);
+    isLocked = false;
+    unlockFeedback();
+    return;
+  }
+
+  if (cmd == CMD_RESP_OK || cmd == CMD_RESP_DENY) {
+    if (!waitingResponse) return;             // tidak ada tap yang menunggu
+    if (!uidMatch) {
+      Serial.printf("[RX] RESP UID lain (%02X%02X%02X%02X) — diabaikan\n",
+                    pkt[2], pkt[3], pkt[4], pkt[5]);
+      return;
+    }
+
+    unsigned long latency = millis() - tapSentAt;
+    Serial.printf("[RX] cmd=0x%02X gate=%d latency=%lums\n", cmd, gateId, latency);
+
+    waitingResponse = false;
+    lastPacket      = "";
+    retryCount      = 0;
+    if (cmd == CMD_RESP_OK) openGate();
+    else                    denyGate();
+  }
 }
 
 
@@ -211,7 +294,11 @@ void setup() {
   Serial.println("[OK] Servo ready");
 
   LoRa.setPins(LORA_SS, LORA_RST, LORA_DIO0);
-  if (!LoRa.begin(LORA_FREQ)) { Serial.println("[ERROR] LoRa!"); while(1); }
+  for (uint8_t attempt = 1; !LoRa.begin(LORA_FREQ); attempt++) {
+    Serial.printf("[ERROR] LoRa gagal (percobaan %d/10)\n", attempt);
+    delay(1000);
+    if (attempt >= 10) { Serial.println("[FATAL] LoRa — restart"); ESP.restart(); }
+  }
   LoRa.setSpreadingFactor(LORA_SF);
   LoRa.setSignalBandwidth(LORA_BW);
   LoRa.setCodingRate4(LORA_CR);
@@ -219,8 +306,14 @@ void setup() {
   LoRa.receive();
   Serial.printf("[OK] LoRa 433MHz SF%d\n", LORA_SF);
 
+  Wire.begin(SDA_PIN, SCL_PIN);   // eksplisit: jangan bergantung default pin
   nfc.begin();
-  if (!nfc.getFirmwareVersion()) { Serial.println("[ERROR] PN532!"); while(1); }
+  for (uint8_t attempt = 1; !nfc.getFirmwareVersion(); attempt++) {
+    Serial.printf("[ERROR] PN532 gagal (percobaan %d/10) — cek DIP SW1=ON SW2=OFF\n", attempt);
+    delay(1000);
+    if (attempt >= 10) { Serial.println("[FATAL] PN532 — restart"); ESP.restart(); }
+    nfc.begin();
+  }
   nfc.SAMConfig();
   lastHeartbeat = millis();
   Serial.printf("[OK] Gate %d siap — tempelkan kartu...\n\n", GATE_ID);
@@ -228,6 +321,9 @@ void setup() {
 
 
 void loop() {
+  // Servo ditutup di sini, bukan dengan delay() — supaya LoRa tetap dibaca
+  serviceServo();
+
   // ── Heartbeat tiap 30 detik ──────────────────────────────
   if (millis() - lastHeartbeat >= HEARTBEAT_INTERVAL) {
     String hb = buildHeartbeatPacket();
@@ -280,8 +376,45 @@ void loop() {
   checkLoRaResponse();   // Cek LoRa sebelum scan NFC — tangkap LOCKDOWN/UNLOCK
   uint8_t uid[7] = {0};
   uint8_t uidLen = 0;
-  if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLen, 500))
+  if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLen, NFC_READ_TIMEOUT_MS)) {
+    // Kartu tidak terlihat: hitung sampai benar-benar dicabut
+    if (++missCount >= MISS_RESET) { cardPresent = false; missCount = 0; }
     return;
+  }
+  missCount = 0;
+
+  // ── Penjaga 1: kartu masih menempel = bukan tap baru ─────
+  // Tanpa ini, kartu yang ditinggal di reader mengirim TAP terus-menerus.
+  if (cardPresent && (memcmp(uid, lastUid, 4) == 0)) {
+    if (millis() - lastHeldLog > 700) {
+      Serial.printf("[HELD] UID %02X%02X%02X%02X masih di reader — angkat untuk tap baru\n",
+                    uid[0], uid[1], uid[2], uid[3]);
+      lastHeldLog = millis();
+    }
+    return;
+  }
+
+  memcpy(lastUid, uid, 4);
+  cardPresent = true;
+  lastUidMs   = millis();
+
+  // ── Penjaga 2: UID sama < 30 detik = tailgating ──────────
+  // anomaly.py:28 menganggap tap ulang < 30 detik sebagai TAILGATING
+  // severity high → lockdown gate permanen. Jadi jangan kirim sama sekali;
+  // lebih baik gate diam daripada gate terkunci karena kartu di-tap dua kali.
+  if (haveLastTap && (memcmp(uid, lastTapUid, 4) == 0) &&
+      (millis() - lastTapMs < RETAP_COOLDOWN_MS)) {
+    Serial.printf("[SKIP] UID %02X%02X%02X%02X tap ulang %lus lalu (cooldown 30s)\n",
+                  uid[0], uid[1], uid[2], uid[3],
+                  (millis() - lastTapMs) / 1000);
+    alreadyTappedFeedback();
+    return;
+  }
+
+  memcpy(lastTapUid, uid, 4);
+  lastTapMs   = millis();
+  haveLastTap = true;
+  memcpy(pendingUid, uid, 4);
 
   // Kirim TAP_REQUEST — random jitter agar tidak tabrakan dengan gate lain
   String packet = buildTapPacket(uid, uidLen);

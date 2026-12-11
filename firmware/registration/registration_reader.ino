@@ -21,7 +21,11 @@
 #include <Adafruit_PN532.h>
 
 // ── PN532 via I2C (SDA=A4, SCL=A5) ────────────────────────────
-Adafruit_PN532 nfc;
+// Library Adafruit_PN532 tidak punya konstruktor default: wajib
+// (irq, reset). Di wiring registrasi, IRQ=D2 dan RST=D3.
+#define PN532_IRQ 2
+#define PN532_RST 3
+Adafruit_PN532 nfc(PN532_IRQ, PN532_RST);
 
 // ── LED ───────────────────────────────────────────────────────
 #define LED_OK  8
@@ -105,17 +109,20 @@ void setup() {
   digitalWrite(LED_OK,  HIGH); delay(200); digitalWrite(LED_OK,  LOW);
   digitalWrite(LED_ERR, HIGH); delay(200); digitalWrite(LED_ERR, LOW);
 
+  Wire.begin();   // Uno: SDA=A4, SCL=A5 (default)
+
   // Init PN532 (I2C)
   nfc.begin();
   if (nfc.getFirmwareVersion()) {
     nfc.SAMConfig();
     nfc_ready = true;
     Serial.println("# PN532 OK (I2C)");
+    Serial.println("READY");
   } else {
-    Serial.println("# PN532 GAGAL — cek DIP switch SW1=ON SW2=OFF");
+    // Jangan cetak READY: RPi memakai baris itu sebagai tanda reader siap,
+    // dan operator akan menempel KTP ke reader yang sebenarnya mati.
+    Serial.println("ERR: PN532 tidak terdeteksi — cek DIP switch SW1=ON SW2=OFF");
   }
-
-  Serial.println("READY");
 }
 
 
