@@ -34,7 +34,15 @@ Adafruit_PN532 nfc(PN532_IRQ, PN532_RST);
 bool nfc_ready = false;
 
 #define SCAN_COOLDOWN 2000
+#define NFC_READ_TIMEOUT_MS 150
+#define MISS_RESET 3          // 3x gagal baca berturut = kartu dicabut
 unsigned long lastScan = 0;
+
+// Satu penempatan kartu = satu UID. Tanpa ini, kartu yang ditahan
+// mengirim UID berulang tiap ~4 detik dan RPi membalas DUP terus.
+uint8_t lastUid[4] = {0};
+bool    cardPresent = false;
+uint8_t missCount = 0;
 
 
 String uidToHex(uint8_t *uid, uint8_t len) {
@@ -77,7 +85,19 @@ void scanAndSend(Adafruit_PN532 &nfc, unsigned long &lastScan, const char* label
   uint8_t uid[7] = {0};
   uint8_t uidLen = 0;
 
-  if (nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLen, 100)) {
+  if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLen, NFC_READ_TIMEOUT_MS)) {
+    if (++missCount >= MISS_RESET) { cardPresent = false; missCount = 0; }
+    return;
+  }
+  missCount = 0;
+
+  // Kartu masih menempel = bukan tap baru
+  if (cardPresent && (memcmp(uid, lastUid, 4) == 0)) return;
+
+  memcpy(lastUid, uid, 4);
+  cardPresent = true;
+
+  {
     String hex = uidToHex(uid, uidLen);
     
     // Kirim data utama ke RPi
