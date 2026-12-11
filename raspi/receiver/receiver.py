@@ -3,7 +3,7 @@ receiver.py v5 — Thread-safe serial dengan response queue.
 Gate tap bersamaan tidak akan saling block.
 """
 
-import argparse, logging, sys, time, threading, queue
+import argparse, logging, os, sys, time, threading, queue
 from packet import parse_hex_packet, build_hex_packet, Command
 from anomaly import AnomalyDetector
 import threading
@@ -271,7 +271,7 @@ def main():
     group.add_argument("--stdin",  action="store_true")
     parser.add_argument("--redis-host", default="localhost")
     parser.add_argument("--redis-port", type=int, default=6379)
-    parser.add_argument("--redis-pass", default=None)
+    parser.add_argument("--redis-pass", default=os.getenv("REDIS_PASS") or None)
     parser.add_argument("--baud",       type=int, default=115200)
     args = parser.parse_args()
 

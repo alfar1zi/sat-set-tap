@@ -23,8 +23,10 @@ echo ""
 # 1. Update & install Redis + Python deps
 echo "[1/4] Install Redis & Python packages..."
 sudo apt update -q
-sudo apt install -y redis-server python3-pip python3-venv socat
-pip3 install --break-system-packages -r "$RASPI_DIR/requirements.txt"
+sudo apt install -y redis-server python3-venv socat git
+# venv di dalam repo — unit systemd memakai .venv/bin/python3
+python3 -m venv "$DEPLOY_DIR/.venv"
+"$DEPLOY_DIR/.venv/bin/pip" install -q -r "$RASPI_DIR/requirements.txt"
 
 # 2. Aktifkan Redis saat boot
 echo "[2/4] Enable Redis service..."
