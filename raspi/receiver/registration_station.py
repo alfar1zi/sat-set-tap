@@ -10,7 +10,7 @@ Usage:
   python3 registration_station.py --manual   (input UID manual, tanpa Arduino)
 """
 
-import argparse, time, logging, json
+import argparse, os, time, logging, json
 import redis as redis_lib
 
 logging.basicConfig(
@@ -135,6 +135,10 @@ def run_serial(station: RegistrationStation, port: str, baud=9600):
                         name = input("Nama (Enter skip)> ").strip()
                         if name:
                             station.r.hset(f"gate:registered:{uid}", "name", name)
+                        # Selama mengetik, Arduino terus mengirim UID dari kartu
+                        # yang masih menempel. Buang baris menumpuk itu agar
+                        # tidak diproses sebagai kartu baru setelah nama selesai.
+                        ser.reset_input_buffer()
                         log.info(f"✓ TERDAFTAR #{count} | {uid} | Token: {result['token_left']}x")
                     else:
                         ser.write(b"DUP\n")
@@ -200,7 +204,7 @@ def main():
     parser = argparse.ArgumentParser(description="Registration Station v2")
     parser.add_argument("--redis-host", default="localhost")
     parser.add_argument("--redis-port", type=int, default=6379)
-    parser.add_argument("--redis-pass", default=None)
+    parser.add_argument("--redis-pass", default=os.getenv("REDIS_PASS") or None)
     parser.add_argument("--tokens",     type=int, default=3)
 
     mode = parser.add_mutually_exclusive_group()

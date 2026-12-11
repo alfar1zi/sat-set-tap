@@ -13,6 +13,7 @@ Key schema:
 import json
 import time
 from redis import Redis
+from redis.exceptions import WatchError
 
 
 class GateRedis:
@@ -75,12 +76,33 @@ class GateRedis:
                 "message":  "Token habis",
             }
 
-        # ── Allow — kurangi token ─────────────────────────────
-        new_token = token_left - 1
-        self.r.hset(reg_key, mapping={
-            "token_left": new_token,
-            "last_entry": now_iso,
-        })
+        # ── Allow — kurangi token secara atomik ───────────────
+        # HGETALL lalu HSET tanpa WATCH membuat dua gate yang tap
+        # bersamaan sama-sama membaca token_left=1 dan sama-sama
+        # menulis 0 → dua orang masuk dengan satu token.
+        new_token = self._consume_token(reg_key, now_iso)
+        if new_token < 0:
+            if new_token == -1:
+                # Record hilang di tengah jalan (UID di-revoke saat tap)
+                self._log_event(packet, "denied_unregistered", now_iso, rssi=rssi)
+                self._update_stats(packet.gate_id, now_iso)
+                return {
+                    "status":   "denied_unregistered",
+                    "ktp_uid":  uid,
+                    "gate_id":  packet.gate_id,
+                    "message":  "UID tidak terdaftar",
+                }
+            # Kalah balapan: kuota sudah habis
+            self._log_event(packet, "denied_token_empty", now_iso, reg_data, rssi=rssi)
+            self._update_stats(packet.gate_id, now_iso)
+            return {
+                "status":     "denied_token_empty",
+                "ktp_uid":    uid,
+                "gate_id":    packet.gate_id,
+                "token_left": 0,
+                "token_max":  token_max,
+                "message":    "Token habis",
+            }
 
         self._log_event(packet, "allowed", now_iso, reg_data, new_token, rssi=rssi)
         self._update_stats(packet.gate_id, now_iso)
@@ -94,6 +116,38 @@ class GateRedis:
             "name":       reg_data.get("name", ""),
             "message":    f"Masuk — token sisa: {new_token}/{token_max}",
         }
+
+    def _consume_token(self, key: str, now_iso: str, attempts: int = 50):
+        """
+        Kurangi token_left secara atomik dengan WATCH/MULTI.
+
+        Return:
+          >= 0      token sisa setelah pengurangan
+          -1        record hilang (UID di-revoke di tengah tap)
+          -2        kuota habis / kalah balapan
+        """
+        for _ in range(attempts):
+            with self.r.pipeline() as pipe:
+                try:
+                    pipe.watch(key)
+                    data = pipe.hgetall(key)
+                    if not data:
+                        pipe.unwatch()
+                        return -1
+                    left = int(data.get("token_left", 0))
+                    if left <= 0:
+                        pipe.unwatch()
+                        return -2
+                    pipe.multi()
+                    pipe.hset(key, mapping={
+                        "token_left": left - 1,
+                        "last_entry": now_iso,
+                    })
+                    pipe.execute()
+                    return left - 1
+                except WatchError:
+                    continue
+        return -2
 
     def _log_event(self, packet, status: str, ts: str,
                    reg_data: dict = None, token_left: int = None,
@@ -225,6 +279,7 @@ class GateRedis:
         skipped = 0
         errors  = 0
         pipe    = self.r.pipeline()
+        seen    = set()   # UID yang sudah diproses DI FILE INI
 
         for row in rows:
             try:
@@ -233,6 +288,14 @@ class GateRedis:
                 errors += 1
                 continue
 
+            # Baris ganda di dalam satu file: satu KTP = satu record.
+            # Tanpa ini, dua baris UID sama dihitung "added" dua kali dan
+            # baris terakhir diam-diam menimpa baris pertama.
+            if uid in seen:
+                skipped += 1
+                continue
+            seen.add(uid)
+
             name       = str(row.get("name", "")).strip()
             tok_raw    = row.get("token_max")
             tok        = int(tok_raw) if str(tok_raw).strip().isdigit() else (token_max or 3)
@@ -240,17 +303,30 @@ class GateRedis:
             key = f"gate:registered:{uid}"
             if self.r.hexists(key, "uid"):
                 updated += 1
+                # JANGAN reset token_left / registered_at / last_entry.
+                # Re-import yang mengisi ulang kuota berarti kartu yang
+                # sudah masuk bisa masuk lagi — itu double entry.
+                patch = {"uid": uid, "name": name, "token_max": tok}
+                # Tapi kalau token_max DITURUNKAN, sisa kuota tidak boleh
+                # lebih besar dari batas baru (invariant token_left <= token_max).
+                left_raw = self.r.hget(key, "token_left")
+                try:
+                    left = int(left_raw) if left_raw is not None else tok
+                except (TypeError, ValueError):
+                    left = tok
+                if left > tok:
+                    patch["token_left"] = tok
+                pipe.hset(key, mapping=patch)
             else:
                 added += 1
-
-            pipe.hset(key, mapping={
-                "uid":           uid,
-                "name":          name,
-                "token_max":     tok,
-                "token_left":    tok,
-                "registered_at": now,
-                "last_entry":    "-",
-            })
+                pipe.hset(key, mapping={
+                    "uid":           uid,
+                    "name":          name,
+                    "token_max":     tok,
+                    "token_left":    tok,
+                    "registered_at": now,
+                    "last_entry":    "-",
+                })
             pipe.sadd("gate:registered:all", uid)
 
         pipe.execute()
