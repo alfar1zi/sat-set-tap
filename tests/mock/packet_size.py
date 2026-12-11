@@ -1,18 +1,20 @@
 """
 Analisis ukuran data yang dikirim via LoRa.
-Jalankan: python packet_size.py
+
+Jalankan: python3 tests/mock/packet_size.py
 """
 
-import sys
 import os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../receiver"))
+import sys
 
-from packet import build_hex_packet, parse_hex_packet, Mode
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../raspi/receiver"))
 
-# Contoh packet
-EXAMPLE_UID = "12AB34CD56EF7890"
-packet_hex = build_hex_packet(Mode.TX, 1, EXAMPLE_UID)
+from packet import Command, build_hex_packet, parse_hex_packet  # noqa: E402
+
+EXAMPLE_UID = "12AB34CD"          # 4 byte = 8 char hex, sesuai build_hex_packet()
+packet_hex   = build_hex_packet(Command.TAP_REQUEST, 1, EXAMPLE_UID)
 packet_bytes = bytes.fromhex(packet_hex)
+parsed       = parse_hex_packet(packet_hex)
 
 print("=" * 50)
 print("  ANALISIS UKURAN PACKET LORA")
@@ -29,26 +31,31 @@ print(f"  Ukuran  : {len(packet_bytes)} bytes  ← ini yang LoRa pancarkan")
 
 print("\n[ Breakdown per field ]")
 fields = [
-    ("mode    ", packet_bytes[0:2], "TX=0x0001 / RX=0x0002"),
-    ("gate_id ", packet_bytes[2:4], "Nomor gate"),
-    ("ktp_uid ", packet_bytes[4:12], "UID RFID e-KTP"),
+    (0, 1,  "command ", f"0x{packet_bytes[0]:02X} = {parsed.command_label}"),
+    (1, 2,  "gate_id ", f"{packet_bytes[1]}"),
+    (2, 6,  "ktp_uid ", parsed.ktp_uid),
+    (6, 7,  "hop     ", f"{packet_bytes[6]} (relay kurangi 1, buang jika 0)"),
+    (7, 8,  "reserved", f"0x{packet_bytes[7]:02X}"),
+    (8, 10, "timestamp", f"{int.from_bytes(packet_bytes[8:10], 'big')}"),
+    (10, 12, "crc16  ", f"0x{int.from_bytes(packet_bytes[10:12], 'big'):04X} "
+                         f"({'valid' if parsed.is_crc_valid else 'INVALID'})"),
 ]
-for name, b, desc in fields:
-    print(f"  {name} : {b.hex().upper():16s}  ({len(b)} bytes)  — {desc}")
+for start, end, name, desc in fields:
+    b = packet_bytes[start:end]
+    print(f"  {name} : {b.hex().upper():6s}  ({end - start} byte)  — {desc}")
 
 print("\n[ Perbandingan metode pengiriman ]")
 rows = [
-    ("Raw bytes (LoRa payload)",  len(packet_bytes),         "Ideal, paling efisien"),
-    ("Hex string via Serial",     len(packet_hex.encode()),  "Yang sekarang dipakai ke RPi"),
-    ("Teks biasa (nama+uid)",     45,                        "Contoh: 'GATE1 12AB34CD56EF7890'"),
-    ("JSON",                      80,                        "Contoh: {mode:TX,gate:1,uid:...}"),
+    ("Raw bytes (LoRa payload)", len(packet_bytes),        "Ideal, paling efisien"),
+    ("Hex string via Serial",    len(packet_hex.encode()), "Yang sekarang dipakai ke RPi"),
+    ("Teks biasa (nama+uid)",    45,                       "Contoh: 'GATE1 12AB34CD'"),
+    ("JSON",                     80,                       "Contoh: {cmd:TX,gate:1,uid:...}"),
 ]
 for label, size, note in rows:
-    bar = "█" * size
-    print(f"  {label:<30} {size:>3} bytes  {bar}  ({note})")
+    print(f"  {label:<30} {size:>3} bytes  {'█' * size}  ({note})")
 
 print("\n[ Konteks LoRa bandwidth ]")
-print("  LoRa SF7, BW500kHz  → ~21.9 kbps  max data rate")
-print(f"  Teoritis bisa kirim ~{21900 // (12*8)} packet/detik (tanpa duty cycle)")
-print("  Duty cycle LoRa Indonesia 1% → praktisnya ~18 packet/menit per node")
+print("  Konfigurasi proyek: 433 MHz, SF9, BW125kHz, CR4/5")
+print(f"  Airtime 12 byte @ SF9/BW125 ≈ 0,2 detik per paket (perkiraan)")
+print("  Duty cycle 1% → maksimal ~5 paket/menit per node tanpa jeda aman")
 print("=" * 50)

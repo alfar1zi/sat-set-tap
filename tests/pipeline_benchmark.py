@@ -147,6 +147,57 @@ class MockRedisConnection:
                 yield key
 
 
+    # -- Pipeline (dipakai _consume_token: WATCH/MULTI) --
+    def pipeline(self):
+        return _MockPipeline(self)
+
+
+class _MockPipeline:
+    """Pipeline minimal untuk mock: watch() tidak mengunci apa pun karena
+    mock ini hanya dipakai single-thread di benchmark, tapi antarmuka
+    watch/multi/execute harus ada supaya store_tap berjalan."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.queue = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def watch(self, *keys):
+        return True
+
+    def unwatch(self):
+        return True
+
+    def multi(self):
+        return self
+
+    def hgetall(self, key):
+        return self.conn.hgetall(key)
+
+    def hset(self, key, field=None, value=None, mapping=None):
+        self.queue.append(("hset", key, field, value, mapping))
+        return self
+
+    def sadd(self, key, member):
+        self.queue.append(("sadd", key, member))
+        return self
+
+    def execute(self):
+        for op in self.queue:
+            if op[0] == "hset":
+                self.conn.hset(op[1], field=op[2], value=op[3], mapping=op[4])
+            elif op[0] == "sadd":
+                self.conn.sadd(op[1], op[2])
+        n = len(self.queue)
+        self.queue = []
+        return [True] * n
+
+
 class PipelineBenchmark:
     """Mengukur throughput full receiver pipeline dengan mock Redis."""
 
