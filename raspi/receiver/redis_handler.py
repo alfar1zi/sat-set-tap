@@ -184,7 +184,7 @@ class GateRedis:
             "ktp_uid":          packet.ktp_uid,
             "status":           status,
             "timestamp":        ts,
-            "server_timestamp": ts,
+            "packet_ts":        packet.timestamp,
             "crc_valid":        packet.is_crc_valid,
             "rssi":             rssi,
         }

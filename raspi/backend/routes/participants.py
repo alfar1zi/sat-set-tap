@@ -11,7 +11,7 @@ import json
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from datetime import datetime, timezone
-from backend.config import REDIS_HOST, REDIS_PORT, REDIS_PASS
+from backend.config import REDIS_HOST, REDIS_PORT, REDIS_PASS, TOKEN_DEFAULT
 from backend.services.redis_service import r
 
 router = APIRouter(prefix="/api", tags=["participants"])
@@ -134,7 +134,7 @@ def api_manual_checkin(uid: str, body: dict):
 
     data       = r.hgetall(key)
     token_left = int(data.get("token_left", 0))
-    token_max  = int(data.get("token_max",  3))
+    token_max  = int(data.get("token_max",  TOKEN_DEFAULT))
 
     if token_left <= 0:
         raise HTTPException(400, "Token peserta sudah habis")
