@@ -30,6 +30,7 @@ UNKNOWN_FLOOD_THRESHOLD     = 3     # jumlah UID tidak terdaftar dalam window
 UNKNOWN_FLOOD_WINDOW        = 120   # detik (2 menit)
 HEARTBEAT_TIMEOUT_SEC       = 300   # 5 menit — silent threshold
 RAPID_CROSS_GATE_WINDOW_SEC = 120   # 2 menit — cross-gate attack window
+AUTO_LOCKDOWN_SEC           = 300   # 5 menit — lockdown otomatis sembuh sendiri
 
 
 @dataclass
@@ -115,23 +116,29 @@ class AnomalyDetector:
         for a in found:
             self._save(a)
             if a.severity == "high" and a.gate_id is not None:
-                self.lockdown_gate(a.gate_id, reason=a.type)
+                self.lockdown_gate(a.gate_id, reason=a.type, ttl=AUTO_LOCKDOWN_SEC)
 
         return found
 
     # ── Lockdown management ───────────────────────────────────
-    def lockdown_gate(self, gate_id: int, reason: str = "MANUAL"):
+    def lockdown_gate(self, gate_id: int, reason: str = "MANUAL", ttl: Optional[int] = None):
         """
         Kunci gate — simpan status lockdown ke Redis.
         receiver.py akan polling key ini dan kirim CMD_LOCKDOWN via LoRa.
+
+        ttl detik dipakai untuk lockdown OTOMATIS dari anomali: satu false
+        positive tidak boleh mematikan gate sampai admin datang. Setelah
+        kedaluwarsa, is_locked() membuka sendiri. Lockdown MANUAL (ttl=None)
+        tetap permanen sampai admin unlock.
         """
         key = f"gate:lockdown:{gate_id}"
+        expires_at = int(time.time()) + ttl if ttl else 0
         self.r.hset(key, mapping={
-            "gate_id":   gate_id,
-            "reason":    reason,
-            "locked_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "gate_id":    gate_id,
+            "reason":     reason,
+            "locked_at":  time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "expires_at": expires_at,
         })
-        # Tidak ada TTL — harus di-unlock manual oleh admin
         self.r.sadd("gate:lockdown:active", str(gate_id))
 
     def unlock_gate(self, gate_id: int):
@@ -150,7 +157,16 @@ class AnomalyDetector:
         return [int(g) for g in self.r.smembers("gate:lockdown:active")]
 
     def is_locked(self, gate_id: int) -> bool:
-        return self.r.sismember("gate:lockdown:active", str(gate_id))
+        if not self.r.sismember("gate:lockdown:active", str(gate_id)):
+            return False
+        # Lockdown otomatis punya expires_at; begitu lewat, buka sendiri
+        # supaya gate tidak mati permanen gara-gara false positive.
+        data = self.r.hgetall(f"gate:lockdown:{gate_id}")
+        expires_at = int(data.get("expires_at", 0) or 0)
+        if expires_at and int(time.time()) >= expires_at:
+            self.unlock_gate(gate_id)
+            return False
+        return True
 
     # ── GATE_SILENT ────────────────────────────────────────────
     def check_gate_silent(self) -> list:
