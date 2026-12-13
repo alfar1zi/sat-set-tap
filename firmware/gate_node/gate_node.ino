@@ -274,8 +274,10 @@ void checkLoRaResponse() {
     waitingResponse = false;
     lastPacket      = "";
     retryCount      = 0;
-    if (cmd == CMD_RESP_OK) openGate();
-    else                    denyGate();
+    // RESP_OK bisa tiba setelah LOCKDOWN dikirim (paket sudah di jalan).
+    // Jangan pernah membuka palang saat gate terkunci.
+    if (cmd == CMD_RESP_OK && !isLocked) openGate();
+    else                                denyGate();
   }
 }
 

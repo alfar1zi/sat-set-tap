@@ -39,7 +39,11 @@
 #define RELAY_ID          1               // Ganti: Relay A=1, Relay B=2
 #define FLUSH_INTERVAL_MS (10 * 60000UL) // 10 menit dalam ms
 #define SEEN_LIST_SIZE    50              // max UID di seen list
-#define TX_DELAY_MS       30             // jeda sebelum forward (anti-collision)
+// Satu paket LoRa 24 hex (SF9/BW125/CR4-5) butuh ~206 ms udara. Jeda antar
+// relay HARUS >= satu airtime, kalau tidak dua relay memancar bertumpuk
+// (~176 ms tumpang tindih) dan gateway gagal decode keduanya.
+#define TX_SLOT_MS        260            // satu slot udara penuh
+#define TX_DELAY_MS       (TX_SLOT_MS)    // jeda dasar sebelum forward
 #define RESP_LISTEN_MS    800            // waktu listen RESP setelah forward TAP_REQ
 
 // ── Command codes ────────────────────────────────────────────
@@ -100,9 +104,18 @@ uint32_t uidToUint32(uint8_t *uid) {
          ((uint32_t)uid[2] << 8)  |  (uint32_t)uid[3];
 }
 
+// TTL pendek: cukup menutup retry gate (0/5/10 s), bukan 10 menit.
+// Tanpa TTL, peserta dengan token lebih dari satu tidak bisa masuk lagi.
+#define SEEN_TTL_MS 15000UL
+
 bool isInSeenList(uint32_t uid) {
-  for (int i = 0; i < seenCount; i++)
-    if (seenList[i].uid == uid) return true;
+  unsigned long now = millis();
+  for (int i = 0; i < seenCount; i++) {
+    if (seenList[i].uid == uid) {
+      if (now - seenList[i].ts < SEEN_TTL_MS) return true;
+      return false;   // entri kedaluwarsa → boleh diteruskan lagi
+    }
+  }
   return false;
 }
 
@@ -244,7 +257,8 @@ void handlePacket() {
   if (cmd == CMD_TAP_REQ) addToSeenList(uid32);
   String forwardPkt = decrementHopAndRebuild(pkt);
 
-  unsigned long delayMs = TX_DELAY_MS * RELAY_ID + random(0, 10);
+  // Relay 1 memancar di slot 1, relay 2 di slot 2 → tidak pernah bertumpuk.
+  unsigned long delayMs = TX_SLOT_MS * RELAY_ID + random(0, 10);
 
   // Jika masih ada pending forward sebelumnya, flush dulu
   if (hasPending) {

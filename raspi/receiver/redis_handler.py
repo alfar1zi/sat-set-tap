@@ -83,6 +83,18 @@ class GateRedis:
         self.r.set(dedup_key, result["status"], ex=30)
         return result
 
+    def log_locked_tap(self, packet, rssi: int = 0) -> None:
+        """
+        Catat tap yang ditolak karena gate sedang lockdown.
+        Tanpa ini, tap saat lockdown tidak meninggalkan jejak di gate:log
+        dan panel "kenapa ditolak" selalu kosong.
+        """
+        from datetime import datetime
+        now = datetime.now()
+        ts  = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
+        self._log_event(packet, "denied_locked", ts, rssi=rssi)
+        self._update_stats(packet.gate_id, ts)
+
     def _apply_tap(self, packet, rssi: int = 0) -> dict:
         from datetime import datetime
         now     = datetime.now()

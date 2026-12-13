@@ -142,7 +142,11 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
         return
 
     if detector is not None and detector.is_locked(packet.gate_id):
-        log.warning(f"🔒 BLOCKED | Gate {packet.gate_id} sedang lockdown | UID: {packet.ktp_uid}")
+        # Catat sebagai denied_locked supaya panel "kenapa ditolak" dan log
+        # tidak membeku saat gate terkunci. Dulu jalur ini return tanpa log,
+        # sehingga lockdown tidak terlihat sama sekali di dashboard.
+        log.warning(f"BLOCKED | Gate {packet.gate_id} lockdown | UID: {packet.ktp_uid}")
+        db.log_locked_tap(packet, rssi=rssi)
         send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid)
         return
 
