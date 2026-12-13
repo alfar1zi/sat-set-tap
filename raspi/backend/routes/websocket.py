@@ -39,9 +39,14 @@ async def websocket_endpoint(ws: WebSocket):
     await manager.connect(ws)
     try:
         while True:
-            # Tetap terima pesan dari client (untuk future: kirim command dari browser)
-            await asyncio.wait_for(ws.receive_text(), timeout=30)
-    except (WebSocketDisconnect, asyncio.TimeoutError):
+            # Tetap terima pesan dari client (untuk future: kirim command dari browser).
+            # Timeout bukan alasan memutus: broadcast_loop yang mengirim data,
+            # client memang tidak diwajibkan mengirim apa pun.
+            try:
+                await asyncio.wait_for(ws.receive_text(), timeout=30)
+            except asyncio.TimeoutError:
+                continue
+    except WebSocketDisconnect:
         pass
     finally:
         manager.disconnect(ws)

@@ -33,7 +33,9 @@ def get_stats() -> dict:
     total_entry = int(r.get("gate:counter:total_entry") or 0)
     gate_stats  = {}
     now         = datetime.now()
-    HB_TIMEOUT  = 45  # detik — 3× interval heartbeat 15 detik
+    # Heartbeat gate tiap 30 detik (terukur 30,0-30,3 s). Timeout harus
+    # menoleransi minimal satu heartbeat hilang di RSSI rendah.
+    HB_TIMEOUT  = 90
 
     for key in r.scan_iter("gate:stats:*"):
         gid  = key.split(":")[-1]
@@ -68,7 +70,10 @@ def get_stats() -> dict:
     return {
         "total_registered":     total_reg,
         "total_entry":          total_entry,
-        "total_unique_entries": total_entry,
+        # Catatan: dulu baris ini total_entry, sehingga satu peserta bisa
+        # terhitung 3x (300%) saat token_max > 1. Angka unik yang benar
+        # dihitung dari last_entry per peserta, lihat get_quota().
+        "total_unique_entries": _count_entered(),
         "total_tap":            sum(g["total_tap"] for g in gate_stats.values()),
         "gates":                gate_stats,
         "online_gates":         online_count,
@@ -133,6 +138,19 @@ def get_deny_reasons() -> dict:
     }
 
 
+def _count_entered() -> int:
+    """
+    Peserta terdaftar yang benar-benar pernah masuk (punya last_entry).
+    Satu UID dihitung sekali, berapa pun jumlah tap-nya.
+    """
+    n = 0
+    for uid in r.smembers("gate:registered:all"):
+        last = r.hget(f"gate:registered:{uid}", "last_entry")
+        if last and last != "-":
+            n += 1
+    return n
+
+
 def get_quota() -> dict:
     """
     Sisa kuota keseluruhan: berapa peserta terdaftar vs berapa yang
@@ -144,13 +162,17 @@ def get_quota() -> dict:
     bisa melebihi jumlah terdaftar (pernah terukur 3 masuk dari 1
     terdaftar) dan menghasilkan persentase di atas 100.
     """
-    reg    = r.scard("gate:registered:all") or 0
-    entered = 0
-    for uid in r.smembers("gate:registered:all"):
-        last = r.hget(f"gate:registered:{uid}", "last_entry")
-        if last and last != "-":
-            entered += 1
+    reg     = r.scard("gate:registered:all") or 0
+    entered = _count_entered()
+    # token_max bisa berbeda antar peserta; kirim nilai yang berlaku umum
+    # supaya UI tidak menebak "1".
+    tmax = {r.hget(f"gate:registered:{u}", "token_max")
+            for u in r.smembers("gate:registered:all")}
+    tmax.discard(None)
+    tmax.discard("")
+    token_max = int(tmax.pop()) if len(tmax) == 1 else None
     return {
+        "token_max":       token_max,
         "registered":      reg,
         "entered":         entered,
         "not_entered":     max(reg - entered, 0),
@@ -164,8 +186,8 @@ def get_analytics() -> dict:
     Ambil 1000 entri terakhir dari gate:log dan kelompokkan per menit.
     """
     entries  = r.lrange("gate:log", 0, 999)
-    per_all  = defaultdict(lambda: {"allowed": 0, "denied": 0})
-    per_gate = defaultdict(lambda: defaultdict(lambda: {"allowed": 0, "denied": 0}))
+    per_all  = defaultdict(lambda: {"allowed": 0, "denied": 0, "retry": 0})
+    per_gate = defaultdict(lambda: defaultdict(lambda: {"allowed": 0, "denied": 0, "retry": 0}))
 
     for raw in entries:
         try:
@@ -176,7 +198,15 @@ def get_analytics() -> dict:
             minute  = ts[:16].replace("T", " ")
             status  = e.get("status", "")
             gate_id = str(e.get("gate_id", "all"))
-            key     = "allowed" if status == "allowed" else "denied"
+            # duplicate = paket retry yang keputusannya sudah pernah diputar.
+            # Menghitungnya sebagai "denied" membuat satu tap tampil dua kali
+            # (sekali ditolak, sekali retry) di chart.
+            if status == "allowed":
+                key = "allowed"
+            elif status == "duplicate":
+                key = "retry"
+            else:
+                key = "denied"
             per_all[minute][key]           += 1
             per_gate[gate_id][minute][key] += 1
         except Exception:
@@ -188,12 +218,14 @@ def get_analytics() -> dict:
         gates_data[f"gate_{gid}"] = {
             "allowed": [minutes.get(m, {}).get("allowed", 0) for m in sorted_minutes],
             "denied":  [minutes.get(m, {}).get("denied",  0) for m in sorted_minutes],
+            "retry":   [minutes.get(m, {}).get("retry",   0) for m in sorted_minutes],
         }
 
     return {
         "labels":      sorted_minutes,
         "all_allowed": [per_all[m]["allowed"] for m in sorted_minutes],
         "all_denied":  [per_all[m]["denied"]  for m in sorted_minutes],
+        "all_retry":   [per_all[m].get("retry", 0) for m in sorted_minutes],
         "gates":       gates_data,
     }
 
@@ -267,7 +299,8 @@ def get_network() -> dict:
 
         result[f"gate_{gid}"] = {
             "latency": {
-                "current": nums[-1]  if nums else 0,
+                # store_latency memakai LPUSH → elemen [0] adalah sampel TERBARU
+                "current": nums[0]   if nums else 0,
                 "min":     min(nums) if nums else 0,
                 "max":     max(nums) if nums else 0,
                 "avg":     round(sum(nums) / len(nums)) if nums else 0,

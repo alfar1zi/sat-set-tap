@@ -14,7 +14,7 @@
 
   --ink:#131316;
   --ink-2:#5c5c66;
-  --ink-3:#8e8e99;
+  --ink-3:#6b6b76;
 
   --violet:#6e60c7;
   --violet-soft:#eeebfa;
@@ -79,8 +79,6 @@ ul{padding:0;list-style:none}
   font-weight:700;font-size:13px;letter-spacing:-.02em;
 }
 .brand-text{font-weight:600;font-size:13.5px;letter-spacing:-.01em}
-.side-collapse{margin-left:auto;color:var(--ink-3);padding:2px}
-.side-collapse:hover{color:var(--ink)}
 
 .side-group{
   font-size:11px;font-weight:500;color:var(--ink-3);
@@ -135,11 +133,6 @@ ul{padding:0;list-style:none}
   padding:14px 0 0;height:44px;
 }
 .crumbs{display:flex;align-items:center;gap:6px;font-size:12.5px}
-.crumb-btn{
-  width:24px;height:24px;border-radius:6px;
-  display:grid;place-items:center;color:var(--ink-3);
-}
-.crumb-btn:hover{background:var(--bg-soft);color:var(--ink)}
 .crumb-dim{color:var(--ink-3);margin-left:4px}
 .crumb-sep{color:var(--line2)}
 .crumb-now{color:var(--ink);font-weight:500}
@@ -336,9 +329,10 @@ ul{padding:0;list-style:none}
 }
 .gate-row:last-child{border-bottom:0}
 .gate-name{display:flex;align-items:center;gap:8px;font-weight:500;color:var(--ink)}
-.gate-dot{width:6px;height:6px;border-radius:50%;background:var(--line2)}
+.gate-dot{width:6px;height:6px;border-radius:50%;background:#a3a3ad;flex:none}
 .gate-dot.on{background:var(--green)}
 .gate-dot.off{background:var(--rose)}
+.gate-dot.lock{background:var(--amber)}
 .gate-meta{color:var(--ink-3);font-size:11.5px;font-family:var(--mono)}
 .badge{
   display:inline-flex;align-items:center;gap:5px;
@@ -382,4 +376,79 @@ ul{padding:0;list-style:none}
   .main{padding:0 16px 32px}
   .search{min-width:0;flex:1}
   .search kbd{display:none}
+}
+
+/* ── view switching ── */
+.view[hidden]{display:none}
+.table-card.full{margin-bottom:0}
+.table-wrap.tall{max-height:62vh}
+
+/* ── hero: angka utama acara ── */
+.hero{
+  display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);
+  grid-template-areas:"main side" "bar side";
+  gap:10px 24px;align-items:center;
+  border:1px solid var(--line);border-radius:var(--r-lg);
+  background:var(--bg);padding:18px 20px;margin-bottom:14px;
+  box-shadow:var(--shadow);
+}
+.hero-main{grid-area:main}
+.hero-num{
+  display:flex;align-items:baseline;gap:8px;
+  font-size:44px;font-weight:600;letter-spacing:-.045em;line-height:1.05;
+}
+.hero-of{font-size:18px;font-weight:500;color:var(--ink-3);letter-spacing:-.02em}
+.hero-foot{font-size:12px;color:var(--ink-3)}
+.hero-foot b{color:var(--ink-2)}
+.hero-bar{
+  grid-area:bar;height:8px;border-radius:4px;background:var(--bg-nav);overflow:hidden;
+}
+.hero-bar span{display:block;height:100%;width:0;border-radius:4px;background:var(--green);transition:width .35s ease}
+.hero-side{
+  grid-area:side;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;
+  border-left:1px solid var(--line);padding-left:24px;
+}
+.hero-side b{display:block;font-size:20px;font-weight:600;letter-spacing:-.03em}
+
+/* ── tooltip chart ── */
+.tip{
+  position:fixed;z-index:50;pointer-events:none;
+  background:var(--ink);color:#fff;
+  border-radius:8px;padding:7px 10px;
+  font-size:11.5px;line-height:1.5;
+  display:grid;grid-template-columns:auto auto;gap:1px 14px;
+  box-shadow:0 8px 24px rgba(0,0,0,.18);
+}
+.tip b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.tip .tip-b{font-weight:500;opacity:.75;grid-column:1 / -1;margin-bottom:2px}
+
+.chart-card .card-head .muted{font-size:11px;margin-left:auto}
+.card-head h2 + .muted{margin-left:auto}
+
+/* ── panel gate lebih pas ── */
+.gate-row{grid-template-columns:minmax(0,1fr) auto auto auto auto;column-gap:14px}
+.gate-row .tag{height:18px;font-size:10.5px}
+
+/* angka nol jangan berwarna alarm */
+.big.neutral{color:var(--ink-2)}
+
+/* ── aksesibilitas ── */
+.sr-only{
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;
+}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.search:focus-within{outline:2px solid var(--ink);outline-offset:1px;border-color:transparent}
+
+@media (prefers-reduced-motion:reduce){
+  *{transition:none !important;animation:none !important;scroll-behavior:auto !important}
+}
+
+/* ── responsif ── */
+@media (max-width:980px){
+  .search.wide{min-width:0}
+  .top{flex-wrap:wrap}
+  .table-tools{flex-wrap:wrap}
+  .hero{grid-template-columns:1fr;grid-template-areas:"main" "bar" "side"}
+  .hero-side{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px}
 }

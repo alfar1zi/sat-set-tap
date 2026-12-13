@@ -173,7 +173,9 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
     if effective == "duplicate":
         effective = result.get("original_status", "denied")
 
-    # Kirim response via queue
+    # Kirim response via queue.
+    # Retry (duplicate) memutar ulang keputusan aslinya, jadi gate tetap
+    # membuka kalau tap aslinya ALLOW — bukan berubah jadi DENY.
     allowed = effective == "allowed"
     cmd     = Command.RESPONSE_OK if allowed else Command.RESPONSE_DENY
     send_response(cmd, packet.gate_id, packet.ktp_uid)

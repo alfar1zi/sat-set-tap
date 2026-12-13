@@ -50,6 +50,12 @@ class GateRedis:
         seen = self.r.get(dedup_key)
         if seen is not None:
             original = seen.decode() if isinstance(seen, bytes) else seen
+            # Catat retry ke log supaya bisa dihitung di chart. Tanpa ini
+            # status duplicate tidak pernah muncul dan seri "Retry" selalu 0.
+            from datetime import datetime
+            now = datetime.now()
+            ts  = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
+            self._log_event(packet, "duplicate", ts, rssi=rssi)
             return {
                 "status":          "duplicate",
                 "original_status": original,
@@ -58,7 +64,22 @@ class GateRedis:
                 "message":         f"Packet retry — sudah diproses ({original})",
             }
 
+        import time
+        t0 = time.time()
         result = self._apply_tap(packet, rssi)
+        latency_ms = int((time.time() - t0) * 1000)
+        result["latency_ms"] = latency_ms
+        # tempel latency ke entri log yang barusan ditulis
+        raw = self.r.lindex("gate:log", 0)
+        if raw:
+            try:
+                entry = json.loads(raw)
+                if (entry.get("ktp_uid") == packet.ktp_uid
+                        and entry.get("packet_ts") == packet.timestamp):
+                    entry["latency_ms"] = latency_ms
+                    self.r.lset("gate:log", 0, json.dumps(entry))
+            except Exception:
+                pass
         self.r.set(dedup_key, result["status"], ex=30)
         return result
 
@@ -177,7 +198,7 @@ class GateRedis:
 
     def _log_event(self, packet, status: str, ts: str,
                    reg_data: dict = None, token_left: int = None,
-                   rssi: int = 0):
+                   rssi: int = 0, latency_ms: int = None):
         entry = {
             "command":          packet.command_label,
             "gate_id":          packet.gate_id,
@@ -188,6 +209,8 @@ class GateRedis:
             "crc_valid":        packet.is_crc_valid,
             "rssi":             rssi,
         }
+        if latency_ms is not None:
+            entry["latency_ms"] = latency_ms
         if reg_data:
             entry["name"]       = reg_data.get("name", "")
             entry["token_max"]  = reg_data.get("token_max", "-")
@@ -204,6 +227,7 @@ class GateRedis:
             "timestamp": ts,
             "raw_hex":   packet.raw_hex,
         })
+        return entry
 
     def store_latency(self, gate_id: int, latency_ms: int):
         """Simpan latency measurement ke Redis, keep last 50 entries."""
