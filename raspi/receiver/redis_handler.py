@@ -39,7 +39,30 @@ class GateRedis:
           3. Jika terdaftar, cek token_left
           4. token_left > 0 → ALLOW, kurangi token, catat entry
           5. token_left = 0 → DENY (token habis)
+
+        Retry packet didedupe lewat (gate, uid, timestamp-paket): gate
+        mengirim ulang byte yang identik kalau RESP tidak sampai, dan
+        tanpa dedupe satu tap fisik memotong token berkali-kali.
+        Keputusan asli disimpan supaya retry memutar ulang respons yang
+        sama — bukan berubah jadi DENY untuk tap yang sudah ALLOW.
         """
+        dedup_key = f"gate:dedup:{packet.gate_id}:{packet.ktp_uid}:{packet.timestamp}"
+        seen = self.r.get(dedup_key)
+        if seen is not None:
+            original = seen.decode() if isinstance(seen, bytes) else seen
+            return {
+                "status":          "duplicate",
+                "original_status": original,
+                "ktp_uid":         packet.ktp_uid,
+                "gate_id":         packet.gate_id,
+                "message":         f"Packet retry — sudah diproses ({original})",
+            }
+
+        result = self._apply_tap(packet, rssi)
+        self.r.set(dedup_key, result["status"], ex=30)
+        return result
+
+    def _apply_tap(self, packet, rssi: int = 0) -> dict:
         from datetime import datetime
         now     = datetime.now()
         now_iso = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
@@ -106,6 +129,9 @@ class GateRedis:
 
         self._log_event(packet, "allowed", now_iso, reg_data, new_token, rssi=rssi)
         self._update_stats(packet.gate_id, now_iso)
+        # Backend membaca gate:counter:total_entry (O(1)); tanpa ini
+        # dashboard selalu menampilkan "Sudah Masuk: 0" untuk tap nyata.
+        self.r.incr("gate:counter:total_entry")
 
         return {
             "status":     "allowed",
