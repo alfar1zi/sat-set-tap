@@ -13,10 +13,16 @@
 
 Sistem gate event konvensional memiliki dua masalah utama:
 
-- **Antrean lambat** — scan QR membutuhkan 3–10 detik per orang
+- **Antrean lambat** — scan QR yang bergantung ke server pusat
 - **Jaringan tidak stabil** — WiFi/4G sering overload di lokasi event ramai
 
-Sat Set Tap menyelesaikan keduanya: e-KTP sebagai token masuk (tap < 1 detik) dan LoRa mesh sebagai infrastruktur jaringan yang bebas internet.
+Sat Set Tap menjawab keduanya: e-KTP dibaca di gate dan keputusannya dibuat di Raspberry
+Pi lokal lewat LoRa, jadi tetap jalan saat internet mati.
+
+Soal kecepatan, kami belum punya uji pembanding terhadap QR. Yang bisa dihitung: satu tap
+butuh request + balasan, masing-masing 248 ms di SF9 BW125 (24 karakter hex di udara),
+jadi ~0,5 detik untuk pertukaran radio, ditambah waktu servo membuka. Angka itu batas
+model, bukan hasil pengukuran antrean.
 
 ---
 
