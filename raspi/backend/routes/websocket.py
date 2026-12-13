@@ -63,19 +63,16 @@ async def broadcast_loop():
     while True:
         try:
             if manager.active:
-                payload = {
-                    "type":        "snapshot",
-                    "stats":       gate_service.get_stats(),
-                    "analytics":   gate_service.get_analytics(),
-                    "anomaly":     detector.get_summary(),
-                    "network":     gate_service.get_network(),
-                    "quota":       gate_service.get_quota(),
-                    "deny_reasons": gate_service.get_deny_reasons(),
-                    "log":         [
-                        json.loads(e)
-                        for e in r.lrange("gate:log", 0, 49)
-                    ],
-                }
+                # get_snapshot menghitung peserta SEKALI; memanggil
+                # get_stats + get_quota terpisah berarti dua pipeline
+                # penuh setiap detik.
+                payload = {"type": "snapshot"}
+                payload.update(gate_service.get_snapshot())
+                payload["anomaly"] = detector.get_summary()
+                payload["log"] = [
+                    json.loads(e)
+                    for e in r.lrange("gate:log", 0, 49)
+                ]
                 await manager.broadcast(payload)
         except Exception as e:
             # Jangan crash background task karena satu error

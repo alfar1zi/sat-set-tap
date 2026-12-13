@@ -30,7 +30,7 @@
 
 // ── Konfigurasi — HARUS sama dengan gate_node dan gateway ────
 #define LORA_FREQ  433E6
-#define LORA_SF    9
+#define LORA_SF       9
 #define LORA_BW    125E3
 #define LORA_CR    5
 #define LORA_SW    0x12
@@ -44,12 +44,19 @@
 // (~176 ms tumpang tindih) dan gateway gagal decode keduanya.
 #define TX_SLOT_MS        260            // satu slot udara penuh
 #define TX_DELAY_MS       (TX_SLOT_MS)    // jeda dasar sebelum forward
+// Failover: relay ID 2 tidak langsung memancar. Ia menunggu satu slot
+// tambahan, lalu hanya memancar kalau relay ID 1 TIDAK terdengar
+// meneruskan paket yang sama. Jadi saat A sehat kanal hanya terpakai
+// sekali, dan saat A mati B mengambil alih.
+#define FAILOVER_WAIT_MS  (TX_SLOT_MS)
 #define RESP_LISTEN_MS    800            // waktu listen RESP setelah forward TAP_REQ
 
 // ── Command codes ────────────────────────────────────────────
 #define CMD_TAP_REQ   0x01
 #define CMD_RESP_OK   0x02
 #define CMD_RESP_DENY 0x03
+#define CMD_HEARTBEAT 0x07
+#define MAX_HOP       3      // harus sama dengan gate_node.ino dan packet.py
 
 // ── Seen list — simpan UID yang sudah di-forward ──────────────
 struct SeenEntry {
@@ -61,10 +68,20 @@ SeenEntry seenList[SEEN_LIST_SIZE];
 int seenCount = 0;
 unsigned long lastFlush = 0;
 
-// ── Non-blocking forward queue ───────────────────────────────
-String  pendingPkt = "";
-unsigned long forwardAt = 0;
-bool hasPending = false;
+// ── Non-blocking forward queue (2 slot) ──────────────────────
+// Satu slot saja berarti paket yang datang sebelum slot jatuh tempo
+// MENIMPA paket lama yang belum terkirim (kehilangan tap tanpa error).
+// Dengan dua slot, paket lama selalu terkirim lebih dulu.
+#define QUEUE_SLOTS 2
+String  pendingPkt[QUEUE_SLOTS];
+unsigned long forwardAt[QUEUE_SLOTS];
+bool hasPending[QUEUE_SLOTS] = {false, false};
+int  qHead = 0;   // slot yang akan dikirim berikutnya
+int  qCount = 0;  // jumlah slot terisi
+// Dipakai relay cadangan: kalau true, paket batal dipancar karena relay
+// lain sudah meneruskannya.
+bool    pendingCancel = false;
+uint32_t pendingKey   = 0;      // (gate<<24) ^ uid32, penanda paket yang sama
 
 // ── Response listening state ─────────────────────────────────
 bool respListening = false;
@@ -162,12 +179,22 @@ void txLoRa(String hex) {
 
 // ── Flush pending forward jika sudah waktunya ────────────────
 void flushPending() {
-  if (!hasPending) return;
-  if (millis() < forwardAt) return;
+  if (qCount == 0) return;
+  int s = qHead;
 
-  txLoRa(pendingPkt);
+  if (pendingCancel) {
+    Serial.printf("[FAILOVER] Relay lain sudah forward — batal pancar (relay %d)\n", RELAY_ID);
+    pendingCancel = false;
+    hasPending[s] = false;
+    pendingPkt[s] = "";
+    qHead = (qHead + 1) % QUEUE_SLOTS; qCount--;
+    return;
+  }
+  if (millis() < forwardAt[s]) return;
 
-  Serial.printf("[FWD] %s\n", pendingPkt.c_str());
+  txLoRa(pendingPkt[s]);
+
+  Serial.printf("[FWD] %s\n", pendingPkt[s].c_str());
 
   // Setelah forward TAP_REQ, mulai listen RESP dari gateway
   if (listenGate > 0 && !respListening) {
@@ -177,8 +204,9 @@ void flushPending() {
                   listenUid, listenGate, RESP_LISTEN_MS);
   }
 
-  hasPending = false;
-  pendingPkt = "";
+  hasPending[s] = false;
+  pendingPkt[s] = "";
+  qHead = (qHead + 1) % QUEUE_SLOTS; qCount--;
 }
 
 // ── Handle satu LoRa packet masuk ────────────────────────────
@@ -240,36 +268,69 @@ void handlePacket() {
     // RESP untuk UID/gate lain — proses seperti biasa (queue forward)
   }
 
+  // ── Deteksi relay lain sudah meneruskan paket ini ────────
+  // Relay lain memancar dengan hop yang sudah dikurangi, jadi paket yang
+  // kita dengar dengan hop+1 dari yang kita pegang adalah salinan relay itu.
+  if (qCount > 0 && !pendingCancel && RELAY_ID > 1) {
+    uint32_t key = ((uint32_t)gateId << 24) ^ uid32;
+    if (key == pendingKey) {
+      pendingCancel = true;
+      Serial.printf("[FAILOVER] Dengar relay lain forward gate:%d UID:%08X — batalkan slot sendiri\n",
+                    gateId, uid32);
+    }
+  }
+
   // ── Hop count check ──────────────────────────────────────
-  if (hopCount == 0) {
-    Serial.printf("[SKIP] Hop=0, packet tidak di-relay\n");
+  // hop 0 = sudah sampai tujuan. hop > MAX_HOP = rusak/iseng, dan kalau
+  // diteruskan dua relay bisa saling lempar sampai hop habis (±255 TX).
+  if (hopCount == 0 || hopCount > MAX_HOP) {
+    Serial.printf("[SKIP] Hop=%d di luar 1..%d, tidak di-relay\n", hopCount, MAX_HOP);
     return;
   }
 
-  // ── Seen list (hanya untuk TAP_REQUEST) ──────────────────
-  if (cmd == CMD_TAP_REQ && isInSeenList(uid32)) {
-    Serial.printf("[SKIP] UID %08X sudah di-forward (seen list: %d entries)\n",
-                  uid32, seenCount);
+  // ── Seen list ────────────────────────────────────────────
+  // TAP_REQUEST dan HEARTBEAT dua-duanya didedup. Tanpa ini satu heartbeat
+  // hop 3 diteruskan berantai oleh tiap relay dan memicu TX sia-sia.
+  uint32_t seenKey = uid32 ^ ((uint32_t)gateId << 24);
+  if ((cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT) && isInSeenList(seenKey)) {
+    Serial.printf("[SKIP] gate:%d UID:%08X cmd:0x%02X sudah di-forward\n",
+                  gateId, uid32, cmd);
     return;
   }
 
   // ── Queue forward (non-blocking) ─────────────────────────
-  if (cmd == CMD_TAP_REQ) addToSeenList(uid32);
+  if (cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT) addToSeenList(seenKey);
   String forwardPkt = decrementHopAndRebuild(pkt);
 
-  // Relay 1 memancar di slot 1, relay 2 di slot 2 → tidak pernah bertumpuk.
-  unsigned long delayMs = TX_SLOT_MS * RELAY_ID + random(0, 10);
+  // Relay 1 memancar lebih dulu (slot 1). Relay 2 menunggu satu slot
+  // ekstra supaya bisa membatalkan diri kalau mendengar relay 1.
+  unsigned long delayMs = (RELAY_ID == 1)
+    ? TX_SLOT_MS + random(0, 10)
+    : (TX_SLOT_MS * 2) + random(0, 10);
 
-  // Jika masih ada pending forward sebelumnya, flush dulu
-  if (hasPending) {
-    txLoRa(pendingPkt);
-    Serial.printf("[FWD-FLUSH] Pending dibuang demi packet baru\n");
-    hasPending = false;
+  // Antre di slot bebas. Kalau antrean penuh, paket TERTUA dikirim
+  // sekarang (bukan dibuang, bukan ditimpa) lalu slot itu dipakai.
+  if (qCount == QUEUE_SLOTS) {
+    int oldest = qHead;
+    txLoRa(pendingPkt[oldest]);
+    Serial.printf("[FWD-PENUH] antrean penuh, kirim tertua: %s\n", pendingPkt[oldest].c_str());
+    hasPending[oldest] = false;
+    qHead = (qHead + 1) % QUEUE_SLOTS;
+    qCount--;
   }
-
-  pendingPkt = forwardPkt;
-  forwardAt  = millis() + delayMs;
-  hasPending = true;
+  // Jadwal minimal setelah slot terakhir yang masih antre.
+  if (qCount > 0) {
+    int lastSlot = (qHead + qCount - 1) % QUEUE_SLOTS;
+    if (millis() + delayMs < forwardAt[lastSlot])
+      delayMs = forwardAt[lastSlot] - millis() + TX_SLOT_MS;
+  }
+  int slot = (qHead + qCount) % QUEUE_SLOTS;
+  pendingPkt[slot] = forwardPkt;
+  forwardAt[slot]  = millis() + delayMs;
+  hasPending[slot] = true;
+  qCount++;
+  pendingCancel = false;
+  pendingKey    = ((uint32_t)gateId << 24) ^ uid32;
 
   // Catat UID+gate untuk response listening (hanya TAP_REQ)
   if (cmd == CMD_TAP_REQ) {

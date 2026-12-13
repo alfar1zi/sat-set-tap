@@ -293,16 +293,19 @@
       const lat = (n.latency && n.latency.avg > 0) ? n.latency.avg + " ms" : "—";
       const rssi = (n.rssi && n.rssi.current) ? n.rssi.current + " dBm" : "—";
       const locked = g.locked === true;
-      const dot = locked ? "lock" : (g.online ? "on" : "off");
+      const readerBad = g.online && g.reader_ok === false;
+      const dot = locked ? "lock" : (readerBad ? "off" : (g.online ? "on" : "off"));
+      const state = !g.online ? "offline" : (readerBad ? "reader mati" : "online");
       const row = document.createElement("div");
       row.className = "gate-row";
       row.innerHTML = `
         <span class="gate-name"><i class="gate-dot ${dot}"></i>Gate ${gidNum(id)}
-          ${locked ? '<span class="tag lock">terkunci</span>' : ""}</span>
+          ${locked ? '<span class="tag lock">terkunci</span>' : ""}
+          ${readerBad ? '<span class="tag no">reader mati</span>' : ""}</span>
         <span class="gate-meta">${g.total_tap ?? 0} tap</span>
         <span class="gate-meta">${lat}</span>
         <span class="gate-meta">${rssi}</span>
-        <span class="gate-meta">${g.online ? "online" : "offline"}</span>`;
+        <span class="gate-meta">${state}</span>`;
       list.appendChild(row);
     });
   }

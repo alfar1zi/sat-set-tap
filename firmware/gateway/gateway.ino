@@ -10,7 +10,7 @@
 #define LORA_DIO0  2
 
 #define LORA_FREQ  433E6
-#define LORA_SF    9
+#define LORA_SF       9
 #define LORA_BW    125E3
 #define LORA_CR    5
 #define LORA_SW    0x12
@@ -19,7 +19,10 @@
 #define DEDUP_LIST_SIZE 20
 #define RESP_TX_DELAY_MS 200   // jeda sebelum broadcast RESP (hindari collision dgn relay TX)
 
-struct SeenEntry { uint32_t uid; uint32_t ts; };
+// Kunci dedup menyertakan gate_id: kartu yang sama di dua gate berbeda
+// dalam <3 detik bukan duplikat. Tanpa gate_id, gate kedua tidak pernah
+// menerima keputusan dan menunggu 5 detik lalu retry.
+struct SeenEntry { uint8_t gate; uint32_t uid; uint32_t ts; };
 SeenEntry seenList[DEDUP_LIST_SIZE];
 int seenCount = 0;
 
@@ -52,7 +55,7 @@ uint32_t uidToUint32(uint8_t *uid) {
          ((uint32_t)uid[2]<<8)|(uint32_t)uid[3];
 }
 
-bool checkAndAddSeen(uint32_t uid) {
+bool checkAndAddSeen(uint8_t gate, uint32_t uid) {
   uint32_t now = millis();
   int newCount = 0;
   for (int i = 0; i < seenCount; i++)
@@ -61,13 +64,13 @@ bool checkAndAddSeen(uint32_t uid) {
   seenCount = newCount;
 
   for (int i = 0; i < seenCount; i++)
-    if (seenList[i].uid == uid) return true;
+    if (seenList[i].gate == gate && seenList[i].uid == uid) return true;
 
   if (seenCount < DEDUP_LIST_SIZE)
-    seenList[seenCount++] = {uid, now};
+    seenList[seenCount++] = {gate, uid, now};
   else {
     for (int i = 0; i < DEDUP_LIST_SIZE-1; i++) seenList[i] = seenList[i+1];
-    seenList[DEDUP_LIST_SIZE-1] = {uid, now};
+    seenList[DEDUP_LIST_SIZE-1] = {gate, uid, now};
   }
   return false;
 }
@@ -163,14 +166,25 @@ void loop() {
     pkt[i] = (uint8_t)strtol(payload.substring(i*2,i*2+2).c_str(), NULL, 16);
 
   uint16_t crcRecv = ((uint16_t)pkt[10]<<8)|pkt[11];
-  if (crc16(pkt, 10) != crcRecv) return;
+  if (crc16(pkt, 10) != crcRecv) {
+    // Jangan buang diam-diam: tanpa log ini, "relay tidak terdengar" dan
+    // "relay terdengar tapi paketnya rusak" tidak bisa dibedakan.
+    Serial.printf("# [DROP] crc salah rssi:%d hex:%s\n", rssi, payload.c_str());
+    return;
+  }
 
   // Hanya proses TAP_REQUEST dan HEARTBEAT
-  if (pkt[0] != 0x01 && pkt[0] != 0x07) return;
+  if (pkt[0] != 0x01 && pkt[0] != 0x07) {
+    Serial.printf("# [DROP] cmd 0x%02X tidak diproses\n", pkt[0]);
+    return;
+  }
 
   uint32_t uid32 = uidToUint32(&pkt[2]);
-  if (checkAndAddSeen(uid32)) {
-    Serial.printf("# [DEDUP] UID:%08X skip\n", uid32);
+  // Heartbeat menaruh gate id di byte 2, jadi uid32 sudah unik per gate;
+  // untuk TAP_REQUEST gate id ada di byte 1 dan harus ikut jadi kunci.
+  uint8_t  pktGate = pkt[1];
+  if (checkAndAddSeen(pktGate, uid32)) {
+    Serial.printf("# [DEDUP] gate:%d UID:%08X skip\n", pktGate, uid32);
     return;
   }
 

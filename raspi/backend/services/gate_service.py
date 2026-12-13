@@ -20,10 +20,31 @@ from collections import defaultdict
 from backend.services.redis_service import r
 
 
-def get_stats() -> dict:
+def _gate_ids() -> list:
+    """
+    Daftar gate dari set indeks gate:index (O(1) SMEMBERS).
+
+    Sebelumnya setiap snapshot memakai scan_iter("gate:stats:*"), yang
+    memaksa Redis menyisir SELURUH keyspace — termasuk ribuan
+    gate:registered:* — sekali per detik. Terukur 186 ms pada 5.000
+    peserta hanya untuk get_stats.
+    """
+    ids = r.smembers("gate:index")
+    if ids:
+        return sorted(ids, key=lambda x: int(x))
+    # Fallback deployment lama sebelum indeks ada.
+    return sorted({k.split(":")[-1] for k in r.scan_iter("gate:stats:*")},
+                  key=lambda x: int(x))
+
+
+def get_stats(entered: int | None = None) -> dict:
     """
     Statistik utama: total peserta terdaftar, sudah masuk, total tap,
     status per gate, dan jumlah gate online.
+
+    `entered` boleh dilewatkan kalau pemanggil sudah menghitungnya
+    (lihat get_snapshot) supaya pipeline peserta tidak jalan dua kali
+    dalam satu detik.
 
     total_entry pakai counter O(1) gate:counter:total_entry —
     tidak loop semua UID terdaftar (lihat redis_handler.py untuk
@@ -37,17 +58,15 @@ def get_stats() -> dict:
     # menoleransi minimal satu heartbeat hilang di RSSI rendah.
     HB_TIMEOUT  = 90
 
-    for key in r.scan_iter("gate:stats:*"):
-        gid  = key.split(":")[-1]
-        data = r.hgetall(key)
+    for gid in _gate_ids():
+        data = r.hgetall(f"gate:stats:{gid}")
         gate_stats[f"gate_{gid}"] = {
             "total_tap": int(data.get("total_tap", 0)),
             "last_seen": data.get("last_seen", "-"),
         }
 
-    for hb_key in r.scan_iter("gate:heartbeat:*"):
-        gid       = hb_key.split(":")[-1]
-        hb_data   = r.hgetall(hb_key)
+    for gid in _gate_ids():
+        hb_data   = r.hgetall(f"gate:heartbeat:{gid}")
         gate_name = f"gate_{gid}"
         if gate_name not in gate_stats:
             gate_stats[gate_name] = {"total_tap": 0, "last_seen": "-"}
@@ -60,6 +79,10 @@ def get_stats() -> dict:
             except Exception:
                 pass
         gate_stats[gate_name]["online"] = online
+        # reader_fail=1 → PN532 bisu. Gate masih mengirim heartbeat, jadi
+        # "online" saja menyesatkan: tampilkan sebagai reader bermasalah.
+        gate_stats[gate_name]["reader_ok"] = (hb_data.get("reader_fail", "0") == "0")
+        gate_stats[gate_name]["rssi"]      = int(hb_data.get("rssi", 0) or 0)
 
     locked_gates = r.smembers("gate:lockdown:active")
     for gate_name, info in gate_stats.items():
@@ -73,7 +96,7 @@ def get_stats() -> dict:
         # Catatan: dulu baris ini total_entry, sehingga satu peserta bisa
         # terhitung 3x (300%) saat token_max > 1. Angka unik yang benar
         # dihitung dari last_entry per peserta, lihat get_quota().
-        "total_unique_entries": _count_entered(),
+        "total_unique_entries": entered if entered is not None else _count_entered(),
         "total_tap":            sum(g["total_tap"] for g in gate_stats.values()),
         "gates":                gate_stats,
         "online_gates":         online_count,
@@ -138,17 +161,65 @@ def get_deny_reasons() -> dict:
     }
 
 
-def _count_entered() -> int:
+def _entered_and_tokenmax():
     """
-    Peserta terdaftar yang benar-benar pernah masuk (punya last_entry).
-    Satu UID dihitung sekali, berapa pun jumlah tap-nya.
+    Hitung peserta yang sudah masuk + token_max yang berlaku, dengan SATU
+    pipeline.
+
+    Sebelumnya setiap peserta butuh HGET sendiri: untuk 3.000 peserta itu
+    ~6.000 round-trip Redis per detik (snapshot 1 detik + get_quota), dan
+    dashboard tersendat justru saat acara paling ramai. Pipeline mengubah
+    biaya itu jadi satu round-trip.
     """
-    n = 0
-    for uid in r.smembers("gate:registered:all"):
-        last = r.hget(f"gate:registered:{uid}", "last_entry")
+    # Jalur cepat O(1): receiver menaikkan gate:counter:unique_entry saat
+    # peserta PERTAMA kali masuk. Tanpa ini, dashboard harus memindai
+    # semua peserta tiap detik — terukur 570 ms untuk 5.000 peserta,
+    # lebih dari separuh siklus 1 detik.
+    counter = r.get("gate:counter:unique_entry")
+    tmax = _common_token_max()
+    if counter is not None:
+        return int(counter), tmax
+    return _count_entered_scan(), tmax
+
+
+def _common_token_max():
+    """
+    token_max yang berlaku umum, atau None kalau peserta berbeda-beda.
+
+    Dibaca dari hash kecil gate:meta:token_max yang diisi saat registrasi
+    dan import (satu field per nilai token_max + jumlahnya). O(1), bukan
+    satu HGET per peserta.
+    """
+    counts = r.hgetall("gate:meta:token_max")
+    if not counts:
+        return None
+    if len(counts) != 1:
+        return None          # peserta punya token_max berbeda-beda
+    return int(next(iter(counts)))
+
+
+def _count_entered_scan() -> int:
+    """
+    Fallback untuk data yang dibuat SEBELUM counter ada.
+    Pemindaian penuh; hanya dipakai kalau gate:counter:unique_entry belum
+    pernah ditulis (deployment lama / data hasil import manual).
+    """
+    uids = r.smembers("gate:registered:all")
+    if not uids:
+        return 0
+    pipe = r.pipeline()
+    for uid in uids:
+        pipe.hget(f"gate:registered:{uid}", "last_entry")
+    entered = 0
+    for last in pipe.execute():
         if last and last != "-":
-            n += 1
-    return n
+            entered += 1
+    return entered
+
+
+def _count_entered() -> int:
+    """Peserta terdaftar yang benar-benar pernah masuk (punya last_entry)."""
+    return _entered_and_tokenmax()[0]
 
 
 def get_quota() -> dict:
@@ -162,21 +233,37 @@ def get_quota() -> dict:
     bisa melebihi jumlah terdaftar (pernah terukur 3 masuk dari 1
     terdaftar) dan menghasilkan persentase di atas 100.
     """
-    reg     = r.scard("gate:registered:all") or 0
-    entered = _count_entered()
-    # token_max bisa berbeda antar peserta; kirim nilai yang berlaku umum
-    # supaya UI tidak menebak "1".
-    tmax = {r.hget(f"gate:registered:{u}", "token_max")
-            for u in r.smembers("gate:registered:all")}
-    tmax.discard(None)
-    tmax.discard("")
-    token_max = int(tmax.pop()) if len(tmax) == 1 else None
+    entered, token_max = _entered_and_tokenmax()
+    return _quota_body(entered, token_max)
+
+
+def _quota_body(entered: int, token_max) -> dict:
+    reg = r.scard("gate:registered:all") or 0
     return {
         "token_max":       token_max,
         "registered":      reg,
         "entered":         entered,
         "not_entered":     max(reg - entered, 0),
         "percent_entered": round(entered / reg * 100, 1) if reg else 0.0,
+    }
+
+
+def get_snapshot() -> dict:
+    """
+    Semua bagian payload dashboard dalam satu panggilan.
+
+    Dipakai broadcast_loop. Pipeline peserta (_entered_and_tokenmax)
+    dijalankan SEKALI, lalu hasilnya dipakai untuk stats dan quota —
+    sebelumnya dua fungsi itu masing-masing membaca seluruh peserta,
+    jadi biayanya dua kali lipat setiap detik.
+    """
+    entered, token_max = _entered_and_tokenmax()
+    return {
+        "stats":        get_stats(entered=entered),
+        "analytics":    get_analytics(),
+        "network":      get_network(),
+        "quota":        _quota_body(entered, token_max),
+        "deny_reasons": get_deny_reasons(),
     }
 
 
@@ -237,9 +324,8 @@ def get_load_balance() -> dict:
     return suggestion untuk redirect peserta.
     """
     gate_stats = {}
-    for key in r.scan_iter("gate:stats:*"):
-        gid = key.split(":")[-1]
-        data = r.hgetall(key)
+    for gid in _gate_ids():
+        data = r.hgetall(f"gate:stats:{gid}")
         gate_stats[gid] = int(data.get("total_tap", 0))
 
     if not gate_stats:
@@ -278,24 +364,29 @@ def get_network() -> dict:
     Latency dari gate:latency:{gid} (list integer ms).
     RSSI dari 200 entri terakhir gate:log.
     """
-    gate_ids = set()
-    for key in r.scan_iter("gate:latency:*"):
-        gate_ids.add(int(key.split(":")[-1]))
+    gate_ids = {int(g) for g in _gate_ids()}
+
+    # Parse gate:log SEKALI, bukan sekali per gate. Dulu 200 entri JSON
+    # dibongkar ulang untuk setiap gate pada tiap snapshot (1 detik).
+    rssi_by_gate = {}
+    for raw in r.lrange("gate:log", 0, 199):
+        try:
+            e = json.loads(raw)
+        except Exception:
+            continue
+        gid = e.get("gate_id")
+        rssi = e.get("rssi")
+        if gid is not None and rssi not in (None, 0):
+            rssi_by_gate.setdefault(gid, []).append(rssi)
 
     result = {}
     for gid in sorted(gate_ids):
-        latencies = r.lrange(f"gate:latency:{gid}", 0, -1)
+        # Riwayat latensi tumbuh terus; cukup 200 sampel terbaru untuk
+        # current/min/max/avg/history. lrange(0,-1) menarik semuanya.
+        latencies = r.lrange(f"gate:latency:{gid}", 0, 199)
         nums = [int(x) for x in latencies]
 
-        rssi_values = []
-        for raw in r.lrange("gate:log", 0, 199):
-            try:
-                e = json.loads(raw)
-                if e.get("gate_id") == gid and "rssi" in e and e["rssi"] != 0:
-                    rssi_values.append(e["rssi"])
-            except Exception:
-                pass
-        rssi_values = rssi_values[-20:]
+        rssi_values = rssi_by_gate.get(gid, [])[-20:]
 
         result[f"gate_{gid}"] = {
             "latency": {

@@ -118,7 +118,11 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
     if packet.command == Command.HEARTBEAT:
         air_ms = air_latency_ms(packet.gate_id, packet.timestamp, received_at)
         db.store_air_latency(packet.gate_id, air_ms)
-        db.store_heartbeat(packet.gate_id, rssi=rssi, gate_uptime=packet.timestamp)
+        # byte 4 = status reader (0 ok, 1 PN532 bisu) → gate "online" tapi
+        # tidak bisa membaca kartu harus terlihat di dashboard.
+        reader_fail = int(packet.reader_fail or 0)
+        db.store_heartbeat(packet.gate_id, rssi=rssi,
+                           gate_uptime=packet.timestamp, reader_fail=reader_fail)
         log.debug(f"❤️ HEARTBEAT | Gate {packet.gate_id} | RSSI: {rssi}")
         # Heartbeat membawa status lock gate di byte ke-4 paket, yang
         # terparse sebagai byte kedua ktp_uid (layout heartbeat:

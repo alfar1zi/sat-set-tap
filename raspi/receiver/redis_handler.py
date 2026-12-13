@@ -197,11 +197,18 @@ class GateRedis:
                     if left <= 0:
                         pipe.unwatch()
                         return -2
+                    # first entry: last_entry masih "-" → naikkan counter unik
+                    # sekali saja. Dashboard lalu cukup GET satu angka O(1),
+                    # tidak lagi memindai seluruh peserta setiap detik.
+                    first_entry = data.get("last_entry", "-") in ("-", "", None)
                     pipe.multi()
-                    pipe.hset(key, mapping={
+                    updates = {
                         "token_left": left - 1,
                         "last_entry": now_iso,
-                    })
+                    }
+                    pipe.hset(key, mapping=updates)
+                    if first_entry:
+                        pipe.incr("gate:counter:unique_entry")
                     pipe.execute()
                     return left - 1
                 except WatchError:
@@ -263,7 +270,8 @@ class GateRedis:
         self.r.lpush(key, latency_ms)
         self.r.ltrim(key, 0, 49)
 
-    def store_heartbeat(self, gate_id: int, rssi: int = 0, gate_uptime: int = -1):
+    def store_heartbeat(self, gate_id: int, rssi: int = 0, gate_uptime: int = -1,
+                        reader_fail: int = 0):
         """Simpan heartbeat dari gate node ke Redis."""
         from datetime import datetime
         key = f"gate:heartbeat:{gate_id}"
@@ -273,14 +281,21 @@ class GateRedis:
             "last_heartbeat": now,
             "rssi":           rssi,
             "gate_uptime_s":  gate_uptime,
+            "reader_fail":    reader_fail,
         })
         # TTL: expired setelah 10 menit (cleanup otomatis jika gate mati total)
         self.r.expire(key, 600)
 
     def _update_stats(self, gate_id: int, ts: str):
         key = f"gate:stats:{gate_id}"
-        self.r.hincrby(key, "total_tap", 1)
-        self.r.hset(key, "last_seen", ts)
+        pipe = self.r.pipeline()
+        pipe.hincrby(key, "total_tap", 1)
+        pipe.hset(key, "last_seen", ts)
+        # Indeks gate: supaya pembaca tidak perlu SCAN seluruh keyspace
+        # (mahal saat peserta ribuan karena satu keyspace dengan
+        # gate:registered:*).
+        pipe.sadd("gate:index", str(gate_id))
+        pipe.execute()
 
     def get_recent_log(self, count=20) -> list:
         return [json.loads(e) for e in self.r.lrange("gate:log", 0, count - 1)]
@@ -380,8 +395,10 @@ class GateRedis:
             tok        = int(tok_raw) if str(tok_raw).strip().isdigit() else (token_max or 3)
 
             key = f"gate:registered:{uid}"
-            if self.r.hexists(key, "uid"):
+            prev = self.r.hmget(key, "uid", "token_max")
+            if prev[0]:
                 updated += 1
+                prev_tok = prev[1]
                 # JANGAN reset token_left / registered_at / last_entry.
                 # Re-import yang mengisi ulang kuota berarti kartu yang
                 # sudah masuk bisa masuk lagi — itu double entry.
@@ -407,6 +424,15 @@ class GateRedis:
                     "last_entry":    "-",
                 })
             pipe.sadd("gate:registered:all", uid)
+            # Metadata O(1) untuk dashboard: jumlah peserta per nilai
+            # token_max. Tambah hanya untuk peserta BARU, atau saat nilai
+            # token_max-nya berubah pada re-import.
+            if not prev[0]:
+                pipe.hincrby("gate:meta:token_max", str(tok), 1)
+            elif str(prev_tok) != str(tok):
+                if prev_tok not in (None, ""):
+                    pipe.hincrby("gate:meta:token_max", str(prev_tok), -1)
+                pipe.hincrby("gate:meta:token_max", str(tok), 1)
 
         pipe.execute()
         return {

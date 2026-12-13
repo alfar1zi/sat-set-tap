@@ -66,6 +66,7 @@ class GatePacket:
     timestamp: int    # detik sejak boot
     crc:       int
     raw_hex:   str
+    reader_fail: int = 0   # heartbeat: byte 4, 1 = PN532 bisu
 
     @property
     def command_label(self) -> str:
@@ -117,13 +118,19 @@ def parse_hex_packet(hex_str: str) -> GatePacket:
     except ValueError:
         raise ValueError(f"Command tidak dikenal: {hex(command_raw)}")
 
+    # Heartbeat menaruh status reader di byte 4 (gate_node.ino buildHeartbeatPacket).
+    # Byte 7 selalu 0x00, jadi tanpa ini reader_fail selalu 0 dan gate dengan
+    # PN532 mati tetap tampil "online" di dashboard.
+    reader_fail = raw[4] if command == Command.HEARTBEAT else 0
+
     computed = crc16(raw[0:10])
     if computed != crc_recv:
         raise ValueError(
             f"CRC mismatch — diterima: {hex(crc_recv)}, dihitung: {hex(computed)}"
         )
 
-    return GatePacket(command, gate_id, ktp_uid, hop_count, reserved, timestamp, crc_recv, hex_str)
+    return GatePacket(command, gate_id, ktp_uid, hop_count, reserved, timestamp, crc_recv, hex_str,
+                      reader_fail=reader_fail)
 
 
 def build_hex_packet(

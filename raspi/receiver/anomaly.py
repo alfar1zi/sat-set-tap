@@ -31,6 +31,7 @@ UNKNOWN_FLOOD_WINDOW        = 120   # detik (2 menit)
 HEARTBEAT_TIMEOUT_SEC       = 300   # 5 menit — silent threshold
 RAPID_CROSS_GATE_WINDOW_SEC = 120   # 2 menit — cross-gate attack window
 AUTO_LOCKDOWN_SEC           = 300   # 5 menit — lockdown otomatis sembuh sendiri
+AUTO_LOCKDOWN               = False # True = anomali HIGH mengunci gate otomatis
 
 
 @dataclass
@@ -57,6 +58,7 @@ class AnomalyDetector:
     def __init__(self, r: redis_lib.Redis):
         self.r = r
         self._last_tap_ts:   dict = {}   # uid -> unix timestamp tap terakhir
+        self._prev_tap_ts = {}   # timestamp tap sebelumnya per UID
         self._last_gate:     dict = {}   # uid -> gate_id terakhir sukses masuk
         self._unknown_times: list = []   # timestamps UID tidak terdaftar
 
@@ -82,6 +84,7 @@ class AnomalyDetector:
                     message=f"UID {uid} tap lagi dalam {delta} detik — kemungkinan tailgating",
                     detail={"uid": uid, "gap_seconds": delta, "gate_id": gate_id},
                 ))
+            self._prev_tap_ts[uid] = last
             self._last_tap_ts[uid] = now
 
         # ── 2. UNKNOWN_FLOOD ──────────────────────────────────
@@ -101,7 +104,9 @@ class AnomalyDetector:
         # ── 3. RAPID_CROSS_GATE ────────────────────────────────
         if status == "allowed" and uid and gate_id is not None:
             prev_gate = self._last_gate.get(uid)
-            last_time = self._last_tap_ts.get(uid)
+            # Baca timestamp SEBELUM ditimpa di blok TAILGATING di atas,
+            # kalau tidak gap selalu 0 dan RAPID_CROSS_GATE menyala palsu.
+            last_time = self._prev_tap_ts.get(uid)
             if prev_gate is not None and prev_gate != gate_id:
                 if last_time and (now - last_time) < RAPID_CROSS_GATE_WINDOW_SEC:
                     delta = int(now - last_time)
@@ -115,7 +120,12 @@ class AnomalyDetector:
         # Simpan dan trigger lockdown jika HIGH
         for a in found:
             self._save(a)
-            if a.severity == "high" and a.gate_id is not None:
+            # Auto-lockdown dari anomali DIMATIKAN default. Di acara padat,
+            # "3 kartu belum terdaftar" atau "tap ulang 20 detik" adalah
+            # kejadian wajar, dan mengunci gate 5 menit menghentikan antrean.
+            # Anomali tetap dicatat dan tampil di dashboard; panitia yang
+            # memutuskan mengunci lewat tombol manual.
+            if AUTO_LOCKDOWN and a.severity == "high" and a.gate_id is not None:
                 self.lockdown_gate(a.gate_id, reason=a.type, ttl=AUTO_LOCKDOWN_SEC)
 
         return found

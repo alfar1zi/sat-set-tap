@@ -92,6 +92,14 @@ uint8_t       lastUid[4]    = {0};
 bool          cardPresent   = false; // kartu terakhir masih menempel?
 unsigned long lastUidMs     = 0;
 uint8_t       missCount     = 0;
+uint16_t      nfcFailCount  = 0;   // baca gagal berturut-turut
+bool          nfc_ready     = true;  // reader menjawab?
+#define NFC_FAIL_LIMIT 20            // 20 x 150 ms = 3 detik bisu
+
+// Lockdown lokal berkedaluwarsa: server mengirim TTL, tapi jalur balik LoRa
+// lossy. Kalau UNLOCK hilang, gate tidak boleh tertutup selamanya.
+#define LOCKDOWN_TTL_MS 300000UL      // 5 menit, sama dengan AUTO_LOCKDOWN_SEC
+unsigned long lockdownUntil = 0;
 
 // UID tap terakhir yang benar-benar dikirim — penjaga tailgating 30 detik
 uint8_t       lastTapUid[4] = {0};
@@ -123,7 +131,12 @@ String buildHeartbeatPacket() {
   // Byte 2 ikut GATE_ID supaya gateway yang dedup per uid32 tidak
   // menganggap heartbeat dua gate berbeda sebagai duplikat.
   pkt[2] = GATE_ID;
+  if (isLocked && lockdownUntil && millis() > lockdownUntil) {
+    isLocked = false;   // TTL habis → buka sendiri
+    Serial.println("[TTL] Lockdown kedaluwarsa lokal");
+  }
   pkt[3] = isLocked ? 0x01 : 0x00;  // status gate
+  pkt[4] = nfc_ready ? 0x00 : 0x01; // status reader: 1 = PN532 bisu
   // byte 4-5 padding 0x00
   // Hop diisi MAX_HOP: dengan 0, relay membuangnya (relay_node.ino:231)
   // sehingga gateway tidak pernah menerima heartbeat kalau lewat relay.
@@ -250,12 +263,14 @@ void checkLoRaResponse() {
   if (cmd == CMD_LOCKDOWN) {
     Serial.printf("[RX] LOCKDOWN gate=%d\n", gateId);
     isLocked = true;
+    lockdownUntil = millis() + LOCKDOWN_TTL_MS;
     lockdownFeedback();
     return;
   }
   if (cmd == CMD_UNLOCK) {
     Serial.printf("[RX] UNLOCK gate=%d\n", gateId);
     isLocked = false;
+    lockdownUntil = 0;
     unlockFeedback();
     return;
   }
@@ -381,9 +396,29 @@ void loop() {
   if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLen, NFC_READ_TIMEOUT_MS)) {
     // Kartu tidak terlihat: hitung sampai benar-benar dicabut
     if (++missCount >= MISS_RESET) { cardPresent = false; missCount = 0; }
+
+    // PN532 bisa mati setelah boot (kabel I2C longgar / brownout servo).
+    // Tanpa deteksi ini gate tetap mengirim heartbeat sehingga dashboard
+    // menampilkan "online" padahal reader bisu.
+    if (++nfcFailCount >= NFC_FAIL_LIMIT) {
+      Serial.printf("[RECOVER] PN532 tidak menjawab %d kali — re-init\n", nfcFailCount);
+      Wire.begin(SDA_PIN, SCL_PIN);
+      if (nfc.begin()) nfc.getFirmwareVersion();
+      if (nfc.getFirmwareVersion()) {
+        nfc.SAMConfig();
+        nfc_ready   = true;
+        Serial.println("[RECOVER] PN532 pulih");
+      } else {
+        nfc_ready = false;
+        Serial.println("[ERROR] PN532 tetap tidak menjawab");
+      }
+      nfcFailCount = 0;
+    }
     return;
   }
   missCount = 0;
+  nfcFailCount = 0;
+  nfc_ready    = true;
 
   // ── Penjaga 1: kartu masih menempel = bukan tap baru ─────
   // Tanpa ini, kartu yang ditinggal di reader mengirim TAP terus-menerus.

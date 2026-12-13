@@ -56,6 +56,7 @@ class RegistrationStation:
             "last_entry":    "-",
         })
         self.r.sadd("gate:registered:all", uid)
+        self.r.hincrby("gate:meta:token_max", str(TOKEN_MAX), 1)
 
         log.info(f"✓ DAFTAR | UID: {uid} | Token: {TOKEN_MAX}x | {now}")
         return {
