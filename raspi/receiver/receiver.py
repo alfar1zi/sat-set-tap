@@ -20,6 +20,7 @@ STATUS_ICON = {
     "allowed":             "✓ MASUK   ",
     "denied_unregistered": "✗ TDK DFTR",
     "denied_token_empty":  "✗ TOKEN HS",
+    "duplicate":           "↺ RETRY   ",
 }
 
 # Queue untuk response yang perlu dikirim balik ke gateway
@@ -79,6 +80,22 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
     if packet.command == Command.HEARTBEAT:
         db.store_heartbeat(packet.gate_id, rssi=rssi)
         log.debug(f"❤️ HEARTBEAT | Gate {packet.gate_id} | RSSI: {rssi}")
+        # Heartbeat membawa status lock gate di byte ke-4 paket, yang
+        # terparse sebagai byte kedua ktp_uid (layout heartbeat:
+        # cmd|gate|gate|isLocked|00|00|hop|00|ts|ts|crc|crc). Rekonsiliasi:
+        # gate menyimpan isLocked di RAM dan hanya berubah saat menerima
+        # CMD_LOCKDOWN/CMD_UNLOCK. Kalau receiver restart atau state Redis
+        # dibersihkan, gate bisa tertinggal terkunci tanpa ada yang
+        # mengirim UNLOCK — gate lalu menolak scan dan tap tidak jalan.
+        if detector is not None:
+            gate_thinks_locked = int(packet.ktp_uid[2:4], 16) != 0
+            policy_locked      = detector.is_locked(packet.gate_id)
+            if gate_thinks_locked and not policy_locked:
+                log.warning(f"🔓 REKONSILIASI | Gate {packet.gate_id} masih terkunci di perangkat — kirim UNLOCK")
+                _send_lockdown_cmd(packet.gate_id, lock=False)
+            elif policy_locked and not gate_thinks_locked:
+                log.warning(f"🔒 REKONSILIASI | Gate {packet.gate_id} seharusnya terkunci — kirim LOCKDOWN")
+                _send_lockdown_cmd(packet.gate_id, lock=True)
         return
 
     if packet.command != Command.TAP_REQUEST:
@@ -110,19 +127,33 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
         f"| RSSI: {rssi}{rssi_w}"
     )
 
+    # Retry packet: putar ulang keputusan aslinya, jangan jadi DENY
+    # untuk tap yang sebenarnya sudah ALLOW.
+    effective = result["status"]
+    if effective == "duplicate":
+        effective = result.get("original_status", "denied")
+
     # Kirim response via queue
-    allowed = result["status"] == "allowed"
+    allowed = effective == "allowed"
     cmd     = Command.RESPONSE_OK if allowed else Command.RESPONSE_DENY
     send_response(cmd, packet.gate_id, packet.ktp_uid)
 
 
-def _send_lockdown_cmd(gate_id: int, lock: bool):
-    """Masukkan CMD_LOCKDOWN atau CMD_UNLOCK ke response_queue."""
+def _send_lockdown_cmd(gate_id: int, lock: bool, repeat: int = 3):
+    """
+    Masukkan CMD_LOCKDOWN atau CMD_UNLOCK ke response_queue.
+
+    Dikirim `repeat` kali: jalur gateway→gate di lapangan lossy (heartbeat
+    gate→gateway sampai, tapi UNLOCK tunggal sering tidak diterima gate).
+    Satu perintah yang hilang membuat gate tertinggal terkunci dan
+    menolak semua tap, jadi lebih baik dikirim berulang.
+    """
     cmd     = Command.LOCKDOWN if lock else Command.UNLOCK
     hex_pkt = build_hex_packet(cmd, gate_id, "00000000")
-    response_queue.put(f"RESP:{hex_pkt}\n")
+    for _ in range(repeat):
+        response_queue.put(f"RESP:{hex_pkt}\n")
     action  = "🔒 LOCKDOWN" if lock else "🔓 UNLOCK"
-    log.warning(f"{action} | Gate {gate_id}")
+    log.warning(f"{action} | Gate {gate_id} x{repeat}")
 
 
 def _poll_lockdown(ser, detector: AnomalyDetector):
