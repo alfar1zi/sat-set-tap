@@ -1,681 +1,498 @@
-/**
- * app.js — Sat Set Tap Dashboard
- *
- * Semua komunikasi ke backend via:
- * - WebSocket /ws    → snapshot realtime (stats, anomali, network, forecast, log)
- * - fetch /api/*     → aksi (revoke, flush, import, export, lockdown, dll)
- *
- * Tidak ada logic bisnis di sini — hanya render dan kirim request ke API.
- */
+/* Sat Set Tap — dashboard acara
+   Data langsung dari WebSocket /ws (snapshot tiap detik).
+   Semua angka yang ditampilkan berasal dari Redis lewat backend;
+   tidak ada angka karangan di sisi ini. */
 
-'use strict';
+(() => {
+  "use strict";
 
-// ── Chart setup ─────────────────────────────────────────────
-const ctx      = document.getElementById('tapChart').getContext('2d');
-const tapChart = new Chart(ctx, {
-  type: 'bar',
-  data: {
-    labels: [],
-    datasets: [
-      { label: 'Masuk',   data: [], backgroundColor: 'rgba(64,160,43,.15)', borderColor: '#40a02b', borderWidth: 1 },
-      { label: 'Ditolak', data: [], backgroundColor: 'rgba(210,15,57,.12)', borderColor: '#d20f39', borderWidth: 1 },
-    ],
-  },
-  options: {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend:  { labels: { color: '#6c6f85', font: { family: 'Space Mono', size: 11 } } },
-      tooltip: { backgroundColor: '#1a1a24', titleColor: '#cdd6f4', bodyColor: '#6c6f85' },
-    },
-    scales: {
-      x: { ticks: { color: '#6c6f85', font: { size: 10, family: 'Space Mono' }, maxRotation: 45 }, grid: { color: '#2a2a3c' } },
-      y: { ticks: { color: '#6c6f85', font: { size: 10, family: 'Space Mono' } }, grid: { color: '#2a2a3c' }, beginAtZero: true },
-    },
-  },
-});
-updateChartColors();
+  const $  = (id) => document.getElementById(id);
+  const el = (sel, root = document) => root.querySelector(sel);
+  const all = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-// ── State ────────────────────────────────────────────────────
-let analyticsData    = null;
-let currentGateView  = 'all';
-let lockedGates      = [];
-let tickerEvents     = [];
-let allParticipants  = [];   // cache untuk filter lokal tanpa re-fetch
-
-
-// ── WebSocket ────────────────────────────────────────────────
-let ws;
-
-function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
-
-  ws.onopen = () => {
-    document.getElementById('dot').classList.add('on');
-    document.getElementById('ws-lbl').textContent = 'live';
+  // ── riwayat per bucket, satu bucket = satu snapshot ──
+  const HIST = 20;
+  const hist = {
+    tap: { ok: [], no: [] },   // diterima vs ditolak
+    lat: { avg: [], max: [] }, // latensi rata-rata vs maks
+    res: { ok: [], retry: [], no: [] }, // masuk vs retry vs ditolak
+    at: [],                   // label waktu tiap bucket
+  };
+  // ── palet (diambil dari CSS supaya satu sumber) ──
+  const css = getComputedStyle(document.documentElement);
+  const C = {
+    violet: css.getPropertyValue("--violet").trim(),
+    amber:  css.getPropertyValue("--amber").trim(),
+    rose:   css.getPropertyValue("--rose").trim(),
+    green:  css.getPropertyValue("--green").trim(),
+    teal:   css.getPropertyValue("--teal").trim(),
+    violetPale: "#d6cdff",
+    rosePale:   "#f0bbcd",
+    grid:   "#f1f1f3",
+    axis:   "#a6a6b0",
   };
 
-  ws.onclose = () => {
-    document.getElementById('dot').classList.remove('on');
-    document.getElementById('ws-lbl').textContent = 'reconnecting...';
-    setTimeout(connect, 3000);
+  const pad = (n) => String(n).padStart(2, "0");
+  const clock = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const hm = (iso) => {
+    if (!iso) return "—";
+    const d = new Date(iso);
+    return isNaN(d) ? iso.slice(11, 19) : `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
   };
 
-  ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
-    // Payload snapshot dikirim dari broadcast_loop setiap 1 detik
-    if (msg.type === 'snapshot') {
-      if (msg.anomaly)   updateAnomalySummary(msg.anomaly);  // set lockedGates dulu
-      if (msg.stats)     updateStats(msg.stats);              // renderGates pakai lockedGates yang sudah update
-      if (msg.analytics) renderChart(msg.analytics);      if (msg.network)   renderNetwork(msg.network);
-      if (msg.forecast)  renderForecast(msg.forecast);
-      if (msg.log)       { renderLog(msg.log); updateTickerFromLog(msg.log); }
+  // ── canvas: DPR-aware, digambar ulang saat ukuran berubah ──
+  function fitCanvas(cv) {
+    const r = cv.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width  = Math.max(1, Math.round(r.width  * dpr));
+    cv.height = Math.max(1, Math.round(r.height * dpr));
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: r.width, h: r.height };
+  }
+
+  function niceMax(v) {
+    if (v <= 0) return 1;
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    const m = v / p;
+    const step = m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10;
+    return step * p;
+  }
+
+  // grid + label Y, dipakai ketiga model chart
+  function drawGrid(ctx, w, h, max, yFmt, { padL = 34, padR = 4, padT = 8, padB = 6 } = {}) {
+    const plotH = h - padT - padB;
+    ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let g = 0; g <= 2; g++) {
+      const v = (max / 2) * g;
+      const y = padT + plotH - (v / max) * plotH;
+      ctx.strokeStyle = C.grid;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, y + 0.5);
+      ctx.lineTo(w - padR, y + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = C.axis;
+      ctx.fillText(yFmt(v), padL - 6, y);
     }
-    // Pesan individual (backward compat / future use)
-    if (msg.type === 'stats')            updateStats(msg.data);
-    if (msg.type === 'analytics')        renderChart(msg.data);
-    if (msg.type === 'anomaly_summary')  updateAnomalySummary(msg.data);
-    if (msg.type === 'forecast')         renderForecast(msg.data);
-    if (msg.type === 'network')          renderNetwork(msg.data);
-    if (msg.type === 'new_event') {
-      prependLog([msg.data]);
-      tickerEvents.unshift(msg.data);
-      if (tickerEvents.length > 3) tickerEvents.length = 3;
-      updateTicker();
-    }
-  };
-}
-
-connect();
-
-
-// ── Stats ────────────────────────────────────────────────────
-function updateStats(d) {
-  setVal('s-reg',   d.total_registered, 'c-reg');
-  setVal('s-entry', d.total_entry,       'c-entry');
-  setVal('s-total', d.total_tap,         'c-total');
-
-  const gateCount   = Object.keys(d.gates || {}).length;
-  const onlineCount = d.online_gates || 0;
-  document.getElementById('s-gates').textContent     = `${onlineCount} / ${gateCount}`;
-  document.getElementById('s-gates-sub').textContent = `${onlineCount} online · ${gateCount} total`;
-  document.getElementById('s-time').textContent      = d.timestamp;
-
-  if (d.stats && d.stats.suggestion) updateLB(d.stats);
-  renderGates(d.gates || {});
-  updateTicker();
-}
-
-function setVal(id, val, cardId) {
-  const el = document.getElementById(id);
-  if (parseInt(el.textContent) !== val) {
-    el.textContent = val;
-    const c = document.getElementById(cardId);
-    if (c) { c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop'); }
+    return { plotH, plotW: w - padL - padR, padL, padR, padT, padB };
   }
-}
 
-function renderGates(gates) {
-  const maxTap = Math.max(...Object.values(gates).map(g => g.total_tap), 1);
-  const grid   = document.getElementById('gates-grid');
-  grid.innerHTML = '';
+  /* Model 1 — bar bertumpuk (chart1 referensi).
+     Bar lebar dengan sudut atas membulat, seri kedua menumpuk. */
+  function drawStack(cv, series, colors, { yFmt = (v) => v } = {}) {
+    const { ctx, w, h } = fitCanvas(cv);
 
-  for (const [name, info] of Object.entries(gates)) {
-    const pct    = Math.round((info.total_tap / maxTap) * 100);
-    const gidNum = name.replace('gate_', '');
-    const locked = lockedGates.includes(parseInt(gidNum));
-    const online = info.online === true;
-    const dotStyle = online
-      ? 'background:var(--accent);box-shadow:0 0 6px var(--accent);animation:pulse 2s infinite'
-      : 'background:var(--muted)';
+    const n = Math.max(...series.map((s) => s.length), 0) || 1;
+    const totals = [];
+    for (let i = 0; i < n; i++) totals.push(series.reduce((a, s) => a + (s[i] || 0), 0));
+    const max = niceMax(Math.max(...totals, 1));
+    const { plotH, plotW, padL, padT } = drawGrid(ctx, w, h, max, yFmt);
 
-    const div = document.createElement('div');
-    div.className = 'gate-card';
-    if (locked) div.style.borderColor = 'var(--deny)';
-
-    div.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between">
-        <div class="gate-name">
-          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;${dotStyle}"></span>
-          ${name.replace('_', ' ')}
-        </div>
-        ${locked ? '<span style="font-size:.6rem;color:var(--deny);font-weight:700">🔒 LOCKED</span>' : ''}
-      </div>
-      <div class="gate-num" style="color:${locked ? 'var(--deny)' : 'var(--text)'}">${info.total_tap}</div>
-      <div class="gate-bar"><div class="gate-bar-fill" style="width:${pct}%;background:${locked ? 'var(--deny)' : 'var(--accent)'}"></div></div>
-      <div class="gate-time">${info.last_seen ? info.last_seen.split('T')[1].slice(0,8) : '-'}</div>
-      <div style="margin-top:.5rem;display:flex;gap:.4rem">
-        ${locked
-          ? `<button class="btn sm" style="border-color:var(--accent);color:var(--accent)" onclick="unlockGate(${gidNum})">Unlock</button>`
-          : `<button class="btn danger sm" onclick="lockGate(${gidNum})">Lockdown</button>`
-        }
-      </div>`;
-    grid.appendChild(div);
-  }
-}
-
-
-// ── Load balance ─────────────────────────────────────────────
-function updateLB(d) {
-  const alert = document.getElementById('lb-alert');
-  if (!d.suggestion) { alert.className = 'alert'; return; }
-  document.getElementById('lb-title').textContent = d.suggestion.severity === 'high' ? '⚠ Gate Terlalu Ramai' : 'ℹ Distribusi Tidak Merata';
-  document.getElementById('lb-msg').textContent   = d.suggestion.message;
-  alert.className = `alert show ${d.suggestion.severity === 'high' ? '' : 'medium'}`;
-}
-
-
-// ── Ticker ────────────────────────────────────────────────────
-function updateTickerFromLog(log) {
-  tickerEvents = (log || []).slice(0, 3);
-  updateTicker();
-}
-
-function updateTicker() {
-  const c = document.getElementById('ticker-entries');
-  if (!tickerEvents.length) {
-    c.innerHTML = '<span class="text-muted">Menunggu event...</span>';
-    return;
-  }
-  c.innerHTML = '<span style="color:var(--muted);margin-right:.5rem">&#10095;</span>' +
-    tickerEvents.map(e => {
-      const ts = (e.server_timestamp || e.timestamp || '').includes('T')
-        ? (e.server_timestamp || e.timestamp || '').split('T')[1].slice(0, 8)
-        : (e.server_timestamp || e.timestamp || '').slice(0, 8);
-      const color = e.status === 'allowed' ? 'var(--accent)' : 'var(--deny)';
-      return `<span class="ticker-item"><span class="ticker-ts">${ts}</span> <span class="ticker-gate">G${e.gate_id}</span> <span class="ticker-status" style="color:${color}">${e.status === 'allowed' ? 'ALLOW' : 'DENY'}</span></span>`;
-    }).join('');
-}
-
-
-// ── Chart ─────────────────────────────────────────────────────
-function setGateView(gate, btn) {
-  currentGateView = gate;
-  document.querySelectorAll('.tog').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  if (analyticsData) renderChart(analyticsData);
-}
-
-function renderChart(d) {
-  analyticsData = d;
-  tapChart.data.labels = d.labels.map(l => l.slice(-5));
-
-  if (currentGateView === 'all') {
-    tapChart.data.datasets[0].data  = d.all_allowed;
-    tapChart.data.datasets[1].data  = d.all_denied;
-    tapChart.data.datasets[0].label = 'Masuk (Semua)';
-    tapChart.data.datasets[1].label = 'Ditolak (Semua)';
-  } else {
-    const gd = d.gates[currentGateView] || { allowed: [], denied: [] };
-    tapChart.data.datasets[0].data  = gd.allowed;
-    tapChart.data.datasets[1].data  = gd.denied;
-    tapChart.data.datasets[0].label = `Masuk (${currentGateView.replace('_', ' ')})`;
-    tapChart.data.datasets[1].label = `Ditolak (${currentGateView.replace('_', ' ')})`;
-  }
-  tapChart.update('none');
-
-  // Tambahkan tombol toggle per gate yang belum ada
-  const toggles  = document.getElementById('gate-toggles');
-  const existing = new Set([...toggles.querySelectorAll('.tog')].map(b => b.dataset.gate));
-  for (const gKey of Object.keys(d.gates || {})) {
-    if (!existing.has(gKey)) {
-      const b = document.createElement('button');
-      b.className   = 'tog';
-      b.dataset.gate = gKey;
-      b.textContent  = gKey.replace('_', ' ').toUpperCase();
-      b.onclick      = () => setGateView(gKey, b);
-      toggles.appendChild(b);
+    // bar lebar bertumpuk, sudut atas membulat
+    const slot = plotW / n;
+    const bw = Math.max(4, Math.min(18, slot * 0.56));
+    for (let i = 0; i < n; i++) {
+      const x = padL + slot * i + (slot - bw) / 2;
+      let acc = 0;
+      series.forEach((s, si) => {
+        const v = s[i] || 0;
+        if (v <= 0) return;
+        const hh = (v / max) * plotH;
+        const y = padT + plotH - ((acc + v) / max) * plotH;
+        ctx.fillStyle = colors[si];
+        ctx.beginPath();
+        const r = Math.min(2.5, hh / 2, bw / 2);
+        const y0 = y, y1 = y + hh;
+        ctx.moveTo(x, y1);
+        ctx.lineTo(x, y0 + r);
+        ctx.quadraticCurveTo(x, y0, x + r, y0);
+        ctx.lineTo(x + bw - r, y0);
+        ctx.quadraticCurveTo(x + bw, y0, x + bw, y0 + r);
+        ctx.lineTo(x + bw, y1);
+        ctx.closePath();
+        ctx.fill();
+        acc += v;
+      });
     }
   }
-}
 
+  /* Model 2 — bar tipis berpasangan, seri kedua lebih tinggi & pucat
+     (chart2 referensi: garis-garis rapat seperti durasi per request). */
+  function drawPaired(cv, base, top, colors, { yFmt = (v) => v } = {}) {
+    const { ctx, w, h } = fitCanvas(cv);
+    const n = Math.max(base.length, top.length, 1);
+    const max = niceMax(Math.max(...base, ...top, 1));
+    const { plotH, plotW, padL, padT } = drawGrid(ctx, w, h, max, yFmt);
 
-// ── Log ───────────────────────────────────────────────────────
-const STATUS_LABEL = {
-  'allowed':             ['MASUK',       'allowed'],
-  'denied_unregistered': ['TDK DAFTAR',  'denied_unregistered'],
-  'denied_token_empty':  ['TOKEN HABIS', 'denied_token_empty'],
-};
-
-function formatTs(ts) {
-  if (!ts) return '-';
-  const t = ts.includes('T') ? ts.split('T')[1] : ts;
-  return `<span>${t.slice(0, 8)}</span><span class="ms">${t.length > 8 ? t.slice(8) : ''}</span>`;
-}
-
-function makeRow(e, animate) {
-  const tr     = document.createElement('tr');
-  if (animate) tr.className = 'new-row';
-  const status = e.status || 'allowed';
-  const [label, cls] = STATUS_LABEL[status] || [status, 'allowed'];
-  const tokenLeft = e.token_left !== undefined ? e.token_left : '-';
-  const tokenMax  = e.token_max  !== undefined ? e.token_max  : '-';
-  const ts = e.server_timestamp || e.timestamp || '-';
-
-  tr.innerHTML = `
-    <td><span class="badge ${cls}">${label}</span></td>
-    <td>Gate ${e.gate_id}</td>
-    <td class="uid">${e.ktp_uid}</td>
-    <td style="color:var(--dim)">${e.name || '-'}</td>
-    <td style="color:${status === 'allowed' ? 'var(--accent)' : 'var(--warn)'}">
-      ${tokenLeft}/${tokenMax}
-    </td>
-    <td>${formatTs(ts)}</td>
-    <td style="color:${e.crc_valid ? 'var(--accent)' : 'var(--warn)'}">${e.crc_valid ? 'OK' : 'FAIL'}</td>`;
-  return tr;
-}
-
-function renderLog(entries) {
-  const tb = document.getElementById('log-body');
-  if (!tb) return;
-  tb.innerHTML = '';
-  if (!entries.length) {
-    tb.innerHTML = '<tr><td colspan="7" class="empty-cell">Belum ada event.</td></tr>';
-    return;
-  }
-  entries.forEach(e => tb.appendChild(makeRow(e, false)));
-}
-
-function prependLog(entries) {
-  const tb = document.getElementById('log-body');
-  if (tb.querySelector('td[colspan]')) tb.innerHTML = '';
-  entries.forEach(e => tb.insertBefore(makeRow(e, true), tb.firstChild));
-  while (tb.rows.length > 100) tb.deleteRow(tb.rows.length - 1);
-}
-
-async function refreshLog() {
-  const res = await fetch('/api/log?limit=50');
-  renderLog(await res.json());
-}
-
-
-// ── Participants ──────────────────────────────────────────────
-async function loadParticipants() {
-  const tbody = document.getElementById('participants-body');
-  tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">Memuat...</td></tr>';
-  try {
-    const res  = await fetch('/api/register?limit=500');
-    allParticipants = await res.json();
-    renderParticipants(allParticipants);
-  } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell" style="color:var(--deny)">Gagal memuat: ${err.message}</td></tr>`;
-  }
-}
-
-function renderParticipants(list) {
-  const tbody = document.getElementById('participants-body');
-  const count = document.getElementById('participants-count');
-  const summary = document.getElementById('participant-summary');
-
-  // ── Summary bar ──────────────────────────────────────────────
-  const total      = list.length;
-  const masuk      = list.filter(p => p.last_entry && p.last_entry !== '-').length;
-  const belum      = total - masuk;
-  const tokenHabis = list.filter(p => parseInt(p.token_left) <= 0).length;
-
-  const summaryItems = [
-    { label: 'Terdaftar',   val: total,       color: 'var(--dim)' },
-    { label: 'Sudah Masuk', val: masuk,       color: 'var(--accent)' },
-    { label: 'Belum Masuk', val: belum,       color: 'var(--muted)' },
-    { label: 'Token Habis', val: tokenHabis,  color: tokenHabis > 0 ? 'var(--warn)' : 'var(--muted)' },
-  ];
-
-  if (summary) {
-    summary.innerHTML = summaryItems.map(s => `
-      <div style="background:var(--bg);border:1px solid var(--border);padding:.5rem .9rem;min-width:100px">
-        <div style="font-size:.5rem;color:var(--muted);letter-spacing:.12em;text-transform:uppercase;margin-bottom:.2rem">${s.label}</div>
-        <div style="font-family:'Syne',sans-serif;font-size:1.4rem;font-weight:600;color:${s.color}">${s.val}</div>
-      </div>`).join('');
+    const slot = plotW / n;
+    const bw = Math.max(1.5, Math.min(4, slot * 0.26));
+    for (let i = 0; i < n; i++) {
+      const x = padL + slot * i + slot / 2;
+      const vb = base[i] || 0, vt = top[i] || 0;
+      // batang tinggi & pucat di belakang
+      if (vt > 0) {
+        const hh = (vt / max) * plotH;
+        ctx.fillStyle = colors[1];
+        ctx.fillRect(x - bw * 1.3, padT + plotH - hh, bw, hh);
+      }
+      // batang gelap di depan
+      if (vb > 0) {
+        const hh = (vb / max) * plotH;
+        ctx.fillStyle = colors[0];
+        ctx.fillRect(x + bw * 0.3, padT + plotH - hh, bw, hh);
+      }
+    }
   }
 
-  count.textContent = `Menampilkan ${list.length} peserta`;
+  /* Model 3 — bar berkelompok, tiap kelompok 3 seri berdampingan
+     (chart3 referensi: 3XX / 4XX / 5XX). */
+  function drawGrouped(cv, series, colors, { yFmt = (v) => v } = {}) {
+    const { ctx, w, h } = fitCanvas(cv);
+    const n = Math.max(...series.map((s) => s.length), 0) || 1;
+    const max = niceMax(Math.max(...series.flat(), 1));
+    const { plotH, plotW, padL, padT } = drawGrid(ctx, w, h, max, yFmt);
 
-  // ── Table ─────────────────────────────────────────────────────
-  if (!list.length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">Tidak ada peserta terdaftar.</td></tr>';
-    return;
+    const slot = plotW / n;
+    const k = series.length;
+    const bw = Math.max(1.5, Math.min(5, (slot * 0.62) / k));
+    const groupW = bw * k + (k - 1) * 1;
+    for (let i = 0; i < n; i++) {
+      const x0 = padL + slot * i + (slot - groupW) / 2;
+      series.forEach((s, si) => {
+        const v = s[i] || 0;
+        if (v <= 0) return;
+        const hh = Math.max(1, (v / max) * plotH);
+        ctx.fillStyle = colors[si];
+        ctx.fillRect(x0 + si * (bw + 1), padT + plotH - hh, bw, hh);
+      });
+    }
   }
 
-  tbody.innerHTML = '';
-  for (const p of list) {
-    const hasEntered = p.last_entry && p.last_entry !== '-';
-    const tokenLeft  = p.token_left !== undefined ? p.token_left : '?';
-    const tokenMax   = p.token_max  !== undefined ? p.token_max  : '?';
-    const tokenEmpty = parseInt(tokenLeft) <= 0;
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td class="uid">${p.uid || '-'}</td>
-      <td>${p.name || '-'}</td>
-      <td style="color:${tokenEmpty ? 'var(--warn)' : 'var(--accent)'}">
-        ${tokenLeft}/${tokenMax}
-        ${tokenEmpty ? '<span style="font-size:.5rem;color:var(--warn);margin-left:.3rem">HABIS</span>' : ''}
-      </td>
-      <td>
-        <span class="badge ${hasEntered ? 'allowed' : 'denied_unregistered'}">
-          ${hasEntered ? 'MASUK' : 'BELUM'}
-        </span>
-      </td>
-      <td style="color:var(--dim)">${hasEntered ? p.last_entry.replace('T', ' ').slice(0, 19) : '-'}</td>
-      <td style="color:var(--dim)">${(p.registered_at || '-').replace('T', ' ').slice(0, 19)}</td>
-      <td>
-        <button class="btn danger sm" onclick="revokeUidDirect('${p.uid}')">Revoke</button>
-      </td>`;
-    tbody.appendChild(tr);
+  function pushHist(arr, v, n = HIST) {
+    arr.push(v);
+    while (arr.length > n) arr.shift();
   }
-}
 
-function filterParticipants(query) {
-  const q = query.toLowerCase();
-  const filtered = allParticipants.filter(p =>
-    (p.uid  || '').toLowerCase().includes(q) ||
-    (p.name || '').toLowerCase().includes(q)
-  );
-  renderParticipants(filtered);
-}
+  function renderCharts() {
+    // chart1: bar bertumpuk
+    drawStack($("c-tap"), [hist.tap.ok, hist.tap.no], [C.violet, C.amber]);
+    // chart2: bar tipis berpasangan
+    drawPaired($("c-lat"), hist.lat.avg, hist.lat.max, [C.violet, C.violetPale],
+               { yFmt: (v) => v >= 1000 ? (v / 1000).toFixed(1) + "s" : Math.round(v) + "ms" });
+    // chart3: bar berkelompok
+    drawGrouped($("c-res"), [hist.res.ok, hist.res.retry, hist.res.no],
+                [C.violet, C.teal, C.rose]);
 
-async function revokeUid() {
-  const input = document.getElementById('revoke-input');
-  const uid   = input.value.trim().toUpperCase();
-  if (uid.length !== 8 || !/^[0-9A-F]+$/.test(uid)) {
-    showRevokeMsg('Format: 8 char hex (0-9 A-F)', 'var(--deny)');
-    return;
+    // label sumbu X: waktu tiap bucket (nyata, bukan karangan)
+    ["ax-tap", "ax-lat", "ax-res"].forEach((id) => {
+      const box = $(id);
+      if (!box) return;
+      const at = hist.at;
+      const picks = [0, Math.floor(at.length / 2), at.length - 1].filter((i) => at[i]);
+      box.innerHTML = picks.map((i) => `<span>${at[i]}</span>`).join("") || "<span>—</span>";
+    });
   }
-  await doRevoke(uid);
-  input.value = '';
-}
 
-async function revokeUidDirect(uid) {
-  if (!confirm(`Revoke UID ${uid}?\nData peserta akan dihapus permanen.`)) return;
-  await doRevoke(uid);
-}
+  // ── render panel ──
+  function renderStats(d) {
+    const s = d.stats || {};
+    const reg   = s.total_registered ?? 0;
+    const entry = s.total_entry ?? 0;
+    const tap   = s.total_tap ?? 0;
+    const online = s.online_gates ?? 0;
+    const gates = Object.keys(s.gates || {});
 
-async function doRevoke(uid) {
-  if (!confirm(`Revoke UID ${uid}?\nData peserta akan dihapus permanen.`)) return;
-  const btn = document.getElementById('revoke-btn');
-  if (btn) { btn.textContent = '...'; btn.disabled = true; }
-  try {
-    const res  = await fetch(`/api/register/${uid}`, { method: 'DELETE' });
-    const data = await res.json();
-    if (res.ok) {
-      showRevokeMsg(`UID ${uid} revoked`, 'var(--accent)');
-      await loadParticipants();  // refresh tabel
+    $("k-reg").textContent   = reg;
+    $("k-entry").textContent = entry;
+    $("k-tap").textContent   = tap;
+    $("k-gates").textContent = online;
+    $("k-gates-tot").textContent = gates.length;
+    $("k-entry-foot").textContent = reg ? `${Math.round((entry / reg) * 100)}% dari terdaftar` : "belum ada peserta";
+    $("k-gates-foot").textContent = gates.length ? (online === gates.length ? "semua gate terjangkau" : `${gates.length - online} gate tanpa sinyal`) : "menunggu sinyal";
+
+    // sisa kuota: peserta terdaftar yang belum masuk
+    // (dihitung backend dari last_entry, bukan counter kumulatif)
+    const q = d.quota || {};
+    const qEnt = q.entered ?? 0;
+    const qReg = q.registered ?? 0;
+    $("q-left").textContent = q.not_entered ?? 0;
+    $("q-all").textContent  = qReg;
+    $("q-in").textContent   = qEnt;
+    $("q-out").textContent  = q.not_entered ?? 0;
+    $("q-bar").style.width  = qReg ? `${Math.round((qEnt / qReg) * 100)}%` : "0%";
+    $("f-max").textContent  = s.token_max ?? q.token_max ?? 1;
+
+    // "Sudah Masuk" pakai angka backend yang sudah benar (bukan counter)
+    $("k-entry").textContent = qEnt;
+    $("k-entry-foot").textContent = qReg
+      ? `${Math.round((qEnt / qReg) * 100)}% dari terdaftar`
+      : "belum ada peserta";
+
+    // chart diisi dari analytics backend: hitungan per menit dari gate:log
+    const an = d.analytics || {};
+    const labels = (an.labels || []).map((m) => m.slice(11, 16));
+    const okMin  = an.all_allowed || [];
+    const noMin  = an.all_denied  || [];
+    hist.tap.ok = okMin.slice(-HIST);
+    hist.tap.no = noMin.slice(-HIST);
+    hist.at     = labels.slice(-HIST);
+
+    // retry per menit = record dedupe di log saat ini
+    const dupByMinute = {};
+    (d.log || []).forEach((e) => {
+      if (e.status !== "duplicate") return;
+      const k = (e.timestamp || "").slice(11, 16);
+      dupByMinute[k] = (dupByMinute[k] || 0) + 1;
+    });
+    hist.res.ok    = hist.tap.ok;
+    hist.res.no    = hist.tap.no;
+    hist.res.retry = hist.at.map((k) => dupByMinute[k] || 0);
+
+    // latensi LoRa nyata per gate: network["gate_N"].latency (list ms dari receiver)
+    const net = d.network || {};
+    const latAvg = [], latMax = [];
+    Object.values(net).forEach((n) => {
+      const lt = n && n.latency;
+      if (lt && lt.samples > 0) {
+        latAvg.push(lt.avg || 0);
+        latMax.push(lt.max || 0);
+      }
+    });
+    if (latAvg.length) {
+      pushHist(hist.lat.avg, Math.round(latAvg.reduce((a, b) => a + b, 0) / latAvg.length));
+      pushHist(hist.lat.max, Math.max(...latMax));
     } else {
-      showRevokeMsg(data.detail || 'Gagal revoke', 'var(--deny)');
+      pushHist(hist.lat.avg, 0);
+      pushHist(hist.lat.max, 0);
     }
-  } catch (err) {
-    showRevokeMsg('Error: ' + err.message, 'var(--deny)');
+    renderCharts();
+
+    const nAnom = ((d.anomaly && d.anomaly.active) || d.anomalies || []).length;
+    $("nav-anom").textContent = nAnom;
+    $("nav-anom").classList.toggle("hot", nAnom > 0);
   }
-  if (btn) { btn.textContent = 'Revoke'; btn.disabled = false; }
-  setTimeout(() => showRevokeMsg('', 'var(--dim)'), 3000);
-}
 
-function showRevokeMsg(text, color) {
-  const el = document.getElementById('revoke-msg');
-  if (el) { el.textContent = text; el.style.color = color; }
-}
+  // "gate_1" -> "1"
+  const gidNum = (k) => String(k).replace(/^gate_/, "");
 
-async function importCsv(input) {
-  const file = input.files[0];
-  if (!file) return;
-  const statusEl = document.getElementById('import-status');
-  statusEl.style.display = 'block';
-  statusEl.style.color   = 'var(--dim)';
-  statusEl.textContent   = `Mengupload ${file.name}...`;
+  function renderGates(stats) {
+    const gates = stats.gates || {};
+    const ids = Object.keys(gates).sort();
+    $("gate-sum").textContent = `${ids.length} gate`;
 
-  const form = new FormData();
-  form.append('upload', file);
-  try {
-    const res  = await fetch('/api/register/import', { method: 'POST', body: form });
-    const data = await res.json();
-    if (res.ok) {
-      statusEl.style.color = 'var(--accent)';
-      statusEl.textContent = `✓ Import selesai: ${data.imported || 0} peserta ditambahkan, ${data.skipped || 0} dilewati`;
-      await loadParticipants();
+    // tombol segmen
+    const tog = $("gate-toggles");
+    const prev = new Set(all(".seg-btn.on", tog).map((b) => b.dataset.g));
+    const sel = prev.size ? prev : new Set(ids);
+    tog.innerHTML = "";
+    if (!ids.length) { tog.innerHTML = `<span class="muted">belum ada gate</span>`; return; }
+
+    const mk = (label, key) => {
+      const b = document.createElement("button");
+      b.className = "seg-btn" + (sel.has(key) ? " on" : "");
+      b.dataset.g = key;
+      b.textContent = label;
+      b.onclick = () => { b.classList.toggle("on"); renderGateList(stats); };
+      tog.appendChild(b);
+    };
+    if (ids.length > 1) mk("Semua", "ALL");
+    ids.forEach((id) => mk(`Gate ${gidNum(id)}`, id));
+    renderGateList(stats);
+  }
+
+  function renderGateList(stats) {
+    const gates = stats.gates || {};
+    const net = (last && last.network) || {};
+    const active = new Set(all(".seg-btn.on").map((b) => b.dataset.g));
+    const showAll = active.has("ALL") || active.size === 0;
+    const list = $("gate-list");
+    list.innerHTML = "";
+    const ids = Object.keys(gates).sort();
+    if (!ids.length) { list.innerHTML = `<p class="muted pad">Belum ada gate.</p>`; return; }
+
+    ids.filter((id) => showAll || active.has(id)).forEach((id) => {
+      const g = gates[id];
+      const n = net[id] || net[`gate_${gidNum(id)}`] || {};
+      const row = document.createElement("div");
+      row.className = "gate-row";
+      const dot = g.online ? "on" : "off";
+      const rssi = (n.rssi && n.rssi.current) ? `${n.rssi.current} dBm` : "—";
+      const lat  = (n.latency && n.latency.avg > 0) ? `${n.latency.avg} ms` : "—";
+      row.innerHTML = `
+        <span class="gate-name"><i class="gate-dot ${dot}"></i>Gate ${gidNum(id)}</span>
+        <span class="gate-meta">${g.total_tap ?? 0} tap</span>
+        <span class="gate-meta">${lat}</span>
+        <span class="gate-meta">${rssi}</span>`;
+      list.appendChild(row);
+    });
+  }
+
+  const TAGS = {
+    allowed:            ["ok",  "check", "Masuk"],
+    denied_token_empty: ["no",  "x",     "Kuota habis"],
+    denied_unregistered:["no",  "x",     "Tidak terdaftar"],
+    denied_locked:      ["lock","lock",  "Gate terkunci"],
+    duplicate:          ["dup", "clock", "Retry"],
+  };
+
+  function renderLog(log) {
+    const q = ($("q-log").value || "").toLowerCase();
+    const rows = (log || []).filter((e) => {
+      if (!q) return true;
+      return [e.ktp_uid, e.gate_id, e.status, e.command].join(" ").toLowerCase().includes(q);
+    });
+    $("log-count").textContent = `${rows.length} kejadian`;
+    const body = $("log-body");
+    body.innerHTML = "";
+    if (!rows.length) {
+      body.innerHTML = `<tr class="empty-row"><td colspan="6">Belum ada tap.</td></tr>`;
+      return;
+    }
+    rows.slice(0, 200).forEach((e) => {
+      const [cls, icon, label] = TAGS[e.status] || ["dup", "clock", e.status || "—"];
+      const tr = document.createElement("tr");
+      const rssi = (e.rssi !== undefined && e.rssi !== null && e.rssi !== 0) ? `${e.rssi}` : "—";
+      tr.innerHTML = `
+        <td class="mono">${hm(e.timestamp)}</td>
+        <td class="mono strong">${e.ktp_uid || "—"}</td>
+        <td>Gate ${gidNum(e.gate_id ?? "—")}</td>
+        <td><span class="tag ${cls}"><svg class="ico"><use href="#i-${icon}"/></svg>${label}</span></td>
+        <td>${e.token_left !== undefined && e.token_left !== null ? e.token_left : "—"}</td>
+        <td class="mono">${rssi}</td>`;
+      body.appendChild(tr);
+    });
+  }
+
+  function renderSecurity(d) {
+    // bentuk asli: { window_min, total, reasons:[{status,label,count,last}] }
+    const dr = d.deny_reasons || {};
+    const rows = (dr.reasons || []).filter((x) => x.count > 0)
+      .sort((a, b) => b.count - a.count);
+    $("deny-total").textContent = dr.total ?? rows.reduce((a, x) => a + x.count, 0);
+    $("deny-window").textContent = `${dr.window_min ?? 5} menit terakhir`;
+
+    const dl = $("deny-list");
+    dl.innerHTML = "";
+    if (!rows.length) {
+      dl.innerHTML = `<li class="muted">Belum ada penolakan.</li>`;
     } else {
-      statusEl.style.color = 'var(--deny)';
-      statusEl.textContent = '✗ ' + (data.detail || 'Gagal import');
+      const max = rows[0].count || 1;
+      rows.forEach((x) => {
+        const li = document.createElement("li");
+        li.className = "deny-item";
+        li.innerHTML = `<span class="deny-bar"><span style="width:${Math.round((x.count / max) * 100)}%"></span></span>
+          ${x.label || x.status}<span class="cnt">${x.count}</span>
+          <span class="muted">${x.last}</span>`;
+        dl.appendChild(li);
+      });
     }
-  } catch (err) {
-    statusEl.style.color = 'var(--deny)';
-    statusEl.textContent = '✗ Error: ' + err.message;
-  }
-  input.value = '';  // reset input supaya file yang sama bisa diupload lagi
-  setTimeout(() => { statusEl.style.display = 'none'; }, 5000);
-}
 
-function exportCsv() {
-  window.location.href = '/api/log/export';
-}
-
-
-// ── Flush ─────────────────────────────────────────────────────
-async function flushEvent() {
-  if (!confirm('Flush event log? Data registrasi tetap ada.')) return;
-  await fetch('/api/flush-event', { method: 'DELETE' });
-  document.getElementById('log-body').innerHTML =
-    '<tr><td colspan="7" class="empty-cell">Event di-flush.</td></tr>';
-  await loadParticipants();
-}
-
-async function flushAll() {
-  if (!confirm('Flush SEMUA data termasuk registrasi? Tidak bisa di-undo.')) return;
-  await fetch('/api/flush', { method: 'DELETE' });
-  document.getElementById('log-body').innerHTML =
-    '<tr><td colspan="7" class="empty-cell">Semua data di-flush.</td></tr>';
-  allParticipants = [];
-  renderParticipants([]);
-}
-
-
-// ── Gate controls ─────────────────────────────────────────────
-async function lockGate(gateId) {
-  if (!confirm(`Lockdown Gate ${gateId}? Semua tap akan ditolak.`)) return;
-  await fetch(`/api/lockdown/${gateId}`, { method: 'POST' });
-}
-
-async function unlockGate(gateId) {
-  await fetch(`/api/unlock/${gateId}`, { method: 'POST' });
-}
-
-async function unlockAll() {
-  await fetch('/api/unlock/0', { method: 'POST' });
-}
-
-
-// ── Anomaly ───────────────────────────────────────────────────
-const ANOMALY_ICONS = {
-  TAILGATING:       '👤',
-  UNKNOWN_FLOOD:    '🚨',
-  GATE_SILENT:      '😶',
-  RAPID_CROSS_GATE: '🔄',
-};
-
-function updateAnomalySummary(d) {
-  lockedGates = d.locked_gates || [];
-  const stat  = document.getElementById('anomaly-stat');
-  const count = document.getElementById('anomaly-count');
-  const msg   = document.getElementById('anomaly-stat-msg');
-
-  count.textContent = `${d.total_active} anomali aktif`;
-
-  if (d.total_active === 0) {
-    stat.style.display = 'none';
-    renderAnomalyList([]);
-    return;
-  }
-
-  stat.style.display = 'flex';
-  const parts = [];
-  if (d.high)   parts.push(`${d.high} HIGH`);
-  if (d.medium) parts.push(`${d.medium} MEDIUM`);
-  msg.textContent = parts.join(' · ');
-
-  renderAnomalyList(d.anomalies || []);
-}
-
-function renderAnomalyList(anomalies) {
-  const list = document.getElementById('anomaly-list');
-  if (!anomalies.length) {
-    list.innerHTML = '<div class="no-anomaly">Tidak ada anomali — sistem aman ✓</div>';
-    return;
-  }
-  list.innerHTML = '';
-  for (const a of anomalies) {
-    const div = document.createElement('div');
-    div.className = 'anomaly-item';
-    div.innerHTML = `
-      <span class="anomaly-badge ${a.severity}">${a.severity}</span>
-      <div>
-        <div class="anomaly-msg">${ANOMALY_ICONS[a.type] || '⚠'} ${a.message}</div>
-        <div class="anomaly-ts">${a.timestamp} · Gate ${a.gate_id ?? 'semua'} · ${a.type}</div>
-      </div>`;
-    list.appendChild(div);
-  }
-}
-
-function addAnomalyToast(a) {
-  const toast = document.createElement('div');
-  toast.style.cssText = `
-    position:fixed;bottom:1.5rem;right:1.5rem;z-index:999;
-    background:var(--surface);
-    border:1px solid ${a.severity === 'high' ? 'var(--deny)' : 'var(--warn)'};
-    padding:.75rem 1rem;font-size:.72rem;max-width:320px;animation:flash .3s`;
-  toast.innerHTML = `<strong>${ANOMALY_ICONS[a.type] || '⚠'} ${a.type}</strong><br>${a.message}`;
-  document.body.appendChild(toast);
-  setTimeout(() => toast.remove(), 5000);
-}
-
-
-// ── Forecast ──────────────────────────────────────────────────
-const CONF_LABEL = { high: 'HIGH', low: 'LOW', cold: 'COLD' };
-
-function renderForecast(d) {
-  const grid = document.getElementById('forecast-grid');
-  if (!d || !d.gates || !Object.keys(d.gates).length) {
-    grid.innerHTML = '<div class="text-muted">Tidak ada data...</div>';
-    return;
-  }
-
-  const header = grid.parentNode.querySelector('summary');
-  const st = d.status === 'cold' ? '⏳ Mengumpulkan data' : d.status === 'warming' ? '⚡ Pemanasan' : '✅ Siap';
-  if (header) {
-    let sb = header.querySelector('.forecast-status');
-    if (!sb) { sb = document.createElement('span'); sb.className = 'forecast-status'; header.appendChild(sb); }
-    sb.textContent  = ' [' + st + ']';
-    sb.style.cssText = 'color:var(--dim);font-weight:400;font-size:.55rem';
-  }
-
-  grid.innerHTML = Object.entries(d.gates).map(([gid, g]) => {
-    const isCold   = g.status === 'cold';
-    const idleSec  = g.idle_seconds || 0;
-    const idleM    = idleSec > 0 ? Math.floor(idleSec / 60) : 0;
-    const idleLabel = idleM > 0 ? `🕐 idle ${idleM}m` : '';
-    const dim      = idleSec > 300 ? 'opacity:.4' : idleSec > 120 ? 'opacity:.7' : '';
-    const predColor = isCold ? 'var(--muted)' : g.severity === 'high' ? 'var(--deny)' : g.severity === 'medium' ? 'var(--warn)' : 'var(--accent)';
-    const confCls   = g.confidence === 'high' ? 'allowed' : g.confidence === 'low' ? 'denied_token_empty' : 'denied_unregistered';
-    return `
-      <div style="background:var(--bg);border:1px solid var(--border);padding:.75rem;${isCold ? 'opacity:.7' : ''};${dim}">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <span style="font-size:.55rem;color:var(--dim);letter-spacing:.1em;text-transform:uppercase">${gid.replace('_', ' ')}</span>
-          <span class="badge ${confCls}" style="font-size:.45rem">${CONF_LABEL[g.confidence] || '-'}</span>
-        </div>
-        <div style="display:flex;align-items:baseline;gap:.75rem;margin:.4rem 0">
-          <span style="font-size:.65rem;color:var(--muted)">Sekarang</span>
-          <span style="font-family:'Syne',sans-serif;font-size:1.3rem;color:var(--text)">${g.current_tpm}</span>
-          <span style="font-size:.55rem;color:var(--muted)">tpm</span>
-          ${idleLabel ? `<span style="font-size:.5rem;color:var(--muted)">${idleLabel}</span>` : ''}
-        </div>
-        <div style="display:flex;align-items:baseline;gap:.75rem;margin:.2rem 0">
-          <span style="font-size:.65rem;color:var(--muted)">Prediksi</span>
-          <span style="font-family:'Syne',sans-serif;font-size:1.8rem;color:${predColor}">${g.predicted_tpm}</span>
-          <span style="font-size:.55rem;color:var(--muted)">tpm</span>
-        </div>
-      </div>`;
-  }).join('');
-
-  if (d.recommendation) {
-    let rc = document.getElementById('forecast-rec');
-    if (!rc) {
-      rc = document.createElement('div');
-      rc.id = 'forecast-rec';
-      rc.style.cssText = 'margin-top:.75rem;font-size:.65rem;color:var(--warn);background:var(--alert-bg);padding:.5rem .75rem;border:1px solid var(--warn)';
-      grid.parentNode.appendChild(rc);
+    // anomali: backend mengirim { anomaly: { active:[...] } }
+    const anoms = (d.anomaly && d.anomaly.active) || d.anomalies || [];
+    $("anom-badge").textContent = `${anoms.length} anomali`;
+    $("anom-badge").className = "badge " + (anoms.length ? "warn" : "ok");
+    const al = $("anom-list");
+    al.innerHTML = "";
+    if (!anoms.length) {
+      al.innerHTML = `<li class="muted">Tidak ada anomali.</li>`;
+    } else {
+      anoms.forEach((a) => {
+        const li = document.createElement("li");
+        li.className = "anom-item";
+        li.innerHTML = `<b>${a.type || a.kind || "anomali"}</b> gate ${a.gate_id ?? "—"}${a.count ? ` · ${a.count}x` : ""}`;
+        al.appendChild(li);
+      });
     }
-    rc.textContent = '⏱ ' + d.recommendation;
-    rc.style.display = d.status === 'cold' ? 'none' : '';
   }
-}
 
+  let last = null;
 
-// ── Network ───────────────────────────────────────────────────
-function renderNetwork(d) {
-  const grid    = document.getElementById('network-grid');
-  const entries = Object.entries(d || {});
-  if (!entries.length) {
-    grid.innerHTML = '<div class="text-muted">Menunggu data jaringan...</div>';
-    return;
+  function renderAll(d) {
+    last = d;
+    renderStats(d);
+    renderGates(d.stats || {});
+    renderLog(d.log || []);
+    renderSecurity(d);
+    $("side-reg").textContent = (d.stats || {}).total_registered ?? 0;
+    $("foot-ts").textContent = clock();
   }
-  grid.innerHTML = entries.map(([gid, g]) => {
-    const lat      = g.latency;
-    const rssi     = g.rssi;
-    const rssiBars = rssi.avg >= -60 ? 4 : rssi.avg >= -80 ? 3 : rssi.avg >= -100 ? 2 : rssi.avg >= -110 ? 1 : 0;
-    const bars     = '▮'.repeat(rssiBars) + '▯'.repeat(4 - rssiBars);
-    const latColor = lat.current > 1000 ? 'var(--deny)' : lat.current > 500 ? 'var(--warn)' : 'var(--accent)';
-    const sigColor = rssi.avg >= -80 ? 'var(--accent)' : rssi.avg >= -100 ? 'var(--warn)' : 'var(--deny)';
-    return `
-      <div style="background:var(--bg);border:1px solid var(--border);padding:.75rem">
-        <div style="font-size:.55rem;color:var(--dim);letter-spacing:.1em;text-transform:uppercase">${gid.replace('_', ' ')}</div>
-        <div style="display:flex;gap:1.5rem;margin-top:.5rem;flex-wrap:wrap">
-          <div>
-            <div style="font-size:.5rem;color:var(--muted);letter-spacing:.08em;text-transform:uppercase">Latency</div>
-            <div style="font-size:1.2rem;color:${latColor}">${lat.current}<span style="font-size:.6rem;color:var(--dim)">ms</span></div>
-            <div style="font-size:.55rem;color:var(--dim)">avg ${lat.avg} · max ${lat.max}</div>
-          </div>
-          <div>
-            <div style="font-size:.5rem;color:var(--muted);letter-spacing:.08em;text-transform:uppercase">Signal</div>
-            <div style="font-size:1rem;color:${sigColor}">${bars}</div>
-            <div style="font-size:.55rem;color:var(--dim)">${rssi.avg} dBm avg</div>
-          </div>
-        </div>
-        <div style="margin-top:.5rem;font-size:.55rem;color:var(--muted)">${lat.samples} sample(s)</div>
-      </div>`;
-  }).join('');
-}
 
+  // ── WebSocket ──
+  let ws = null, retry = 0, timer = null;
 
-// ── Theme ─────────────────────────────────────────────────────
-function setTheme(t) {
-  const light = t === 'light';
-  document.documentElement.classList.toggle('light', light);
-  localStorage.setItem('theme', t);
-  document.getElementById('theme-btn').textContent = light ? '🌙' : '☀️';
-  updateChartColors();
-}
+  function setLive(on) {
+    $("ws-lbl").textContent = on ? "live" : "menyambung";
+    $("side-live").className = "dot " + (on ? "on" : "off");
+  }
 
-function toggleTheme() {
-  setTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light');
-}
+  function connect() {
+    clearTimeout(timer);
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${proto}://${location.host}/ws`);
 
-function updateChartColors() {
-  const get = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-  const ds  = tapChart.data.datasets;
-  ds[0].backgroundColor = get('--chart-a-bg');
-  ds[0].borderColor     = get('--chart-a-brd');
-  ds[1].backgroundColor = get('--chart-d-bg');
-  ds[1].borderColor     = get('--chart-d-brd');
-  const o = tapChart.options;
-  o.plugins.legend.labels.color      = get('--chart-leg');
-  o.plugins.tooltip.backgroundColor  = get('--chart-tlbg');
-  o.plugins.tooltip.titleColor       = get('--chart-tlt');
-  o.plugins.tooltip.bodyColor        = get('--chart-tlb');
-  o.scales.x.ticks.color = get('--chart-tk');
-  o.scales.y.ticks.color = get('--chart-tk');
-  o.scales.x.grid.color  = get('--chart-gd');
-  o.scales.y.grid.color  = get('--chart-gd');
-  tapChart.update('none');
-}
+    ws.onopen = () => { retry = 0; setLive(true); };
+    ws.onmessage = (ev) => {
+      try { renderAll(JSON.parse(ev.data)); }
+      catch (e) { console.warn("payload tidak valid", e); }
+    };
+    ws.onclose = () => {
+      setLive(false);
+      const wait = Math.min(10000, 1000 * Math.pow(1.6, retry++));
+      timer = setTimeout(connect, wait);
+    };
+    ws.onerror = () => { try { ws.close(); } catch (_) {} };
+  }
 
-// Restore saved theme
-const savedTheme = localStorage.getItem('theme');
-if (savedTheme === 'light') setTheme('light');
-loadParticipants();
+  // ── interaksi ──
+  function wire() {
+    all("[data-scroll]").forEach((b) => {
+      b.onclick = () => {
+        const target = $(b.dataset.scroll);
+        if (!target) return;
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        all("[data-scroll]").forEach((o) => o.classList.remove("is-active"));
+        if (b.classList.contains("nav-item") || b.classList.contains("tab")) b.classList.add("is-active");
+      };
+    });
+
+    $("q-log").oninput = () => last && renderLog(last.log || []);
+
+    $("btn-export").onclick = () => {
+      const rows = [["waktu", "kartu", "gate", "status", "kuota", "latensi_ms", "rssi"]];
+      ((last && last.log) || []).forEach((e) => rows.push(
+        [e.timestamp, e.ktp_uid, e.gate_id, e.status, e.token_left, e.latency_ms, e.rssi]));
+      const csv = rows.map((r) => r.map((v) => v ?? "").join(",")).join("\n");
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: "log-tap.csv" });
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    $("btn-data").onclick = () => {
+      window.open("/api/docs", "_blank", "noopener");
+    };
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
+        e.preventDefault();
+        (document.activeElement === $("q") ? $("q-log") : $("q")).focus();
+      }
+    });
+
+    window.addEventListener("resize", renderCharts);
+  }
+
+  window.renderAll = renderAll;
+
+  // jam lokal
+  setInterval(() => { $("clock").textContent = clock(); }, 1000);
+  $("clock").textContent = clock();
+
+  wire();
+  renderCharts();
+  connect();
+})();

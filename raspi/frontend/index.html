@@ -1,130 +1,267 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Sat Set Tap — Dashboard</title>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="style.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sat Set Tap · Dashboard Acara</title>
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="wrap">
+<div class="shell">
 
-  <!-- ── Header ─────────────────────────────────────────── -->
-  <header>
-    <div class="logo">Sat<span>Set</span> Tap</div>
-    <div class="header-actions">
-    <a href="/data.html" class="btn" style="text-decoration:none">Data View →</a>
-      <div class="ai-badge">AI Engine</div>
-      <button class="theme-btn" id="theme-btn" onclick="toggleTheme()" title="Toggle theme">☀️</button>
-      <div class="live-pill">
-        <div class="dot" id="dot"></div>
-        <span id="ws-lbl">connecting...</span>
+  <!-- ── sidebar (terang, seperti referensi) ── -->
+  <aside class="side">
+    <div class="side-brand">
+      <span class="brand-mark">S</span>
+      <span class="brand-text">Sat Set Tap</span>
+      <button class="side-collapse" aria-label="Ringkas sidebar">
+        <svg class="ico sm"><use href="#i-chevrons"/></svg>
+      </button>
+    </div>
+
+    <nav class="side-nav">
+      <p class="side-group">Insights</p>
+      <button class="nav-item is-active" data-scroll="view-overview">
+        <svg class="ico"><use href="#i-dash"/></svg> Ringkasan
+      </button>
+      <button class="nav-item" data-scroll="view-gates">
+        <svg class="ico"><use href="#i-gate"/></svg> Gate
+      </button>
+      <button class="nav-item" data-scroll="view-security">
+        <svg class="ico"><use href="#i-shield"/></svg> Keamanan
+        <span class="pill-num" id="nav-anom">0</span>
+      </button>
+      <button class="nav-item" data-scroll="view-log">
+        <svg class="ico"><use href="#i-log"/></svg> Log Tap
+      </button>
+
+      <p class="side-group">Acara</p>
+      <div class="side-proj is-active">
+        <span class="proj-ico">1</span> Konser · Gate masuk
       </div>
-    </div>
-  </header>
 
-  <!-- ── Stat cards ─────────────────────────────────────── -->
-  <div class="stats">
-    <div class="card" id="c-reg">
-      <div class="card-label">Terdaftar</div>
-      <div class="card-val" id="s-reg">0</div>
-      <div class="card-sub">total peserta</div>
-    </div>
-    <div class="card" id="c-entry">
-      <div class="card-label">Sudah Masuk</div>
-      <div class="card-val" id="s-entry">0</div>
-      <div class="card-sub">unique peserta</div>
-    </div>
-    <div class="card" id="c-total">
-      <div class="card-label">Total Tap</div>
-      <div class="card-val" id="s-total">0</div>
-      <div class="card-sub">semua tap</div>
-    </div>
-    <div class="card" id="c-gates">
-      <div class="card-label">Gate Online</div>
-      <div class="card-val" id="s-gates">0 / 0</div>
-      <div class="card-sub" id="s-gates-sub">—</div>
-    </div>
-    <div class="card">
-      <div class="card-label">Waktu</div>
-      <div class="card-val" id="s-time" style="font-size:1.2rem">--:--:--</div>
-      <div class="card-sub">server time</div>
-    </div>
-  </div>
-
-  <!-- ── Load balance alert ─────────────────────────────── -->
-  <div class="alert" id="lb-alert">
-    <div class="alert-title" id="lb-title">⚠ Gate Terlalu Ramai</div>
-    <div id="lb-msg"></div>
-  </div>
-
-  <!-- ── Anomaly banner ─────────────────────────────────── -->
-  <div id="anomaly-stat" class="anomaly-stat">
-    <div>
-      <div class="anomaly-stat-title">🚨 ANOMALI TERDETEKSI</div>
-      <div id="anomaly-stat-msg" class="anomaly-stat-msg"></div>
-    </div>
-  </div>
-
-  <!-- ── Security monitor ───────────────────────────────── -->
-  <div class="anomaly-panel">
-    <div class="anomaly-header">
-      <div class="section-title">🛡 Security Monitor</div>
-      <div class="anomaly-header-actions">
-        <div class="text-dim" id="anomaly-count">0 anomali aktif</div>
-        <button class="btn danger sm" onclick="unlockAll()">Unlock Semua</button>
+      <p class="side-group">Peserta</p>
+      <div class="side-proj">
+        <span class="proj-ico">1</span> Terdaftar
+        <span class="side-count" id="side-reg">0</span>
       </div>
+    </nav>
+
+    <div class="side-foot">
+      <span class="dot" id="side-live"></span>
+      <span id="ws-lbl">menyambung</span>
     </div>
-    <div class="anomaly-list" id="anomaly-list">
-      <div class="no-anomaly">Tidak ada anomali — sistem aman ✓</div>
+  </aside>
+
+  <!-- ── konten utama ── -->
+  <main class="main">
+
+    <header class="top">
+      <div class="crumbs">
+        <button class="crumb-btn" aria-label="Kembali"><svg class="ico sm"><use href="#i-back"/></svg></button>
+        <button class="crumb-btn" aria-label="Maju"><svg class="ico sm"><use href="#i-next"/></svg></button>
+        <span class="crumb-dim">Insights</span>
+        <svg class="ico xs crumb-sep"><use href="#i-next"/></svg>
+        <span class="crumb-now">Ringkasan Acara</span>
+      </div>
+      <div class="top-right">
+        <label class="search">
+          <svg class="ico sm"><use href="#i-search"/></svg>
+          <input id="q" type="search" placeholder="Cari gate, kartu, atau status" autocomplete="off">
+          <kbd>/</kbd>
+        </label>
+        <span class="avatar">ST</span>
+      </div>
+    </header>
+
+    <div class="page-head">
+      <h1>Ringkasan Acara</h1>
+      <p class="sub">Pemantauan tap KTP gate masuk · data langsung dari gate node</p>
     </div>
-  </div>
 
-  <!-- ── AI Engine ──────────────────────────────────────── -->
-  <details class="section-box collapsible">
-    <summary class="collapsible-header">⚡ AI Engine — Density Forecast &amp; Anomaly Detection</summary>
-    <div class="forecast-grid" id="forecast-grid">
-      <div class="text-muted">Menunggu data prediksi...</div>
+    <div class="tabs">
+      <button class="tab is-active" data-scroll="view-overview">Ikhtisar</button>
+      <button class="tab" data-scroll="view-gates">Gate</button>
+      <button class="tab" data-scroll="view-security">Keamanan</button>
+      <button class="tab" data-scroll="view-log">Log</button>
     </div>
-  </details>
 
-  <!-- ── Network Status ─────────────────────────────────── -->
-  <details class="section-box collapsible">
-    <summary class="collapsible-header">📡 Network Status — Latency &amp; Signal</summary>
-    <div class="forecast-grid" id="network-grid">
-      <div class="text-muted">Menunggu data jaringan...</div>
+    <div class="filterbar">
+      <span class="chip solid"><svg class="ico xs"><use href="#i-scan"/></svg> Gate masuk</span>
+      <span class="chip"><svg class="ico xs"><use href="#i-gate"/></svg> Semua gate</span>
+      <span class="chip">Hari ini</span>
+      <span class="chip">Kuota <b id="f-max">1</b> / kartu</span>
+      <span class="spacer"></span>
+      <span class="clock" id="clock">--:--:--</span>
+      <button class="btn" id="btn-data">
+        <svg class="ico xs"><use href="#i-db"/></svg> Kelola data
+      </button>
     </div>
-  </details>
 
-  <hr class="divider">
+    <!-- ── tiga kartu chart ── -->
+    <section class="chart-grid" id="view-overview">
 
-  <!-- ── Gate cards ─────────────────────────────────────── -->
-  <div class="section-title">Status Per Gate</div>
-  <div class="gates" id="gates-grid">
-    <div class="gate-card text-muted">Menunggu data...</div>
-  </div>
+      <article class="card">
+        <header class="card-head">
+          <h2>Tap per Menit</h2>
+          <svg class="ico xs dim"><use href="#i-more"/></svg>
+        </header>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--violet)"></i> Diterima</span>
+          <span><i class="sw" style="background:var(--amber)"></i> Ditolak</span>
+        </div>
+        <div class="chart-box"><canvas id="c-tap"></canvas></div>
+        <div class="axis-x" id="ax-tap"></div>
+      </article>
 
-  <!-- ── Ticker ─────────────────────────────────────────── -->
-  <div class="ticker-section" id="ticker-section">
-    <div class="ticker-entries" id="ticker-entries">
-      <div class="text-muted">Menunggu event...</div>
-    </div>
-  </div>
+      <article class="card">
+        <header class="card-head">
+          <h2>Latensi LoRa</h2>
+          <svg class="ico xs dim"><use href="#i-more"/></svg>
+        </header>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--violet)"></i> Rata-rata</span>
+          <span><i class="sw" style="background:#d6cdff"></i> Maks</span>
+        </div>
+        <div class="chart-box"><canvas id="c-lat"></canvas></div>
+        <div class="axis-x" id="ax-lat"></div>
+      </article>
 
-  <!-- ── Chart ──────────────────────────────────────────── -->
-  <div class="section-box">
-    <div class="section-title" style="margin-bottom:.75rem">Frekuensi Tap (per menit)</div>
-    <div class="chart-controls" id="gate-toggles">
-      <button class="tog active" data-gate="all" onclick="setGateView('all',this)">Semua Gate</button>
-    </div>
-    <div class="chart-wrap"><canvas id="tapChart"></canvas></div>
-  </div>
+      <article class="card">
+        <header class="card-head">
+          <h2>Hasil Tap</h2>
+          <svg class="ico xs dim"><use href="#i-more"/></svg>
+        </header>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--violet)"></i> Masuk</span>
+          <span><i class="sw" style="background:var(--teal)"></i> Retry</span>
+          <span><i class="sw" style="background:var(--rose)"></i> Ditolak</span>
+        </div>
+        <div class="chart-box"><canvas id="c-res"></canvas></div>
+        <div class="axis-x" id="ax-res"></div>
+      </article>
+    </section>
 
-  <hr class="divider">
+    <!-- ── angka ringkas ── -->
+    <section class="kpis">
+      <div class="kpi">
+        <svg class="ico kpi-ico"><use href="#i-card"/></svg>
+        <div><span class="kpi-lbl">Terdaftar</span><b id="k-reg">0</b><small>peserta</small></div>
+      </div>
+      <div class="kpi">
+        <svg class="ico kpi-ico ok"><use href="#i-check"/></svg>
+        <div><span class="kpi-lbl">Sudah Masuk</span><b id="k-entry">0</b><small id="k-entry-foot">0% dari terdaftar</small></div>
+      </div>
+      <div class="kpi">
+        <svg class="ico kpi-ico warn"><use href="#i-tap"/></svg>
+        <div><span class="kpi-lbl">Total Tap</span><b id="k-tap">0</b><small>termasuk tap ditolak</small></div>
+      </div>
+      <div class="kpi">
+        <svg class="ico kpi-ico"><use href="#i-wifi"/></svg>
+        <div><span class="kpi-lbl">Gate Online</span><b><span id="k-gates">0</span>/<span id="k-gates-tot">0</span></b><small id="k-gates-foot">menunggu sinyal</small></div>
+      </div>
+      <div class="kpi kpi-wide">
+        <div class="kpi-q-head">
+          <span class="kpi-lbl">Sisa Kuota</span>
+          <span class="kpi-q"><b id="q-left">0</b> <span>dari</span> <b id="q-all">0</b></span>
+        </div>
+        <div class="q-bar"><span id="q-bar"></span></div>
+        <div class="kpi-q-foot">
+          <span><i class="sw" style="background:var(--green)"></i> <b id="q-in">0</b> sudah masuk</span>
+          <span><i class="sw" style="background:var(--line2)"></i> <b id="q-out">0</b> belum masuk</span>
+        </div>
+      </div>
+    </section>
 
-</div><!-- /.wrap -->
-<script src="app.js"></script>
+    <!-- ── tabel per kartu ── -->
+    <section class="card table-card" id="view-log">
+      <div class="table-tools">
+        <label class="search wide">
+          <svg class="ico sm"><use href="#i-search"/></svg>
+          <input id="q-log" type="search" placeholder="Cari di log tap" autocomplete="off">
+        </label>
+        <span class="spacer"></span>
+        <span class="muted" id="log-count">0 kejadian</span>
+        <button class="icon-btn" id="btn-export" title="Unduh log CSV">
+          <svg class="ico sm"><use href="#i-dl"/></svg>
+        </button>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Waktu</th><th>Kartu</th><th>Gate</th><th>Status</th><th>Kuota</th><th>RSSI</th>
+            </tr>
+          </thead>
+          <tbody id="log-body">
+            <tr class="empty-row"><td colspan="6">Belum ada tap.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ── dua panel bawah ── -->
+    <section class="two-col">
+      <article class="card" id="view-gates">
+        <header class="card-head">
+          <h2>Status per Gate</h2>
+          <span class="muted" id="gate-sum">0 gate</span>
+        </header>
+        <div class="gate-toggles seg" id="gate-toggles"></div>
+        <div class="gate-list" id="gate-list">
+          <p class="muted pad">Belum ada gate.</p>
+        </div>
+      </article>
+
+      <article class="card" id="view-security">
+        <header class="card-head">
+          <h2>Pemantauan Keamanan</h2>
+          <span class="badge ok" id="anom-badge">0 anomali</span>
+        </header>
+        <div class="deny-head">
+          <div>
+            <span class="kpi-lbl">Kenapa ditolak</span>
+            <small id="deny-window">5 menit terakhir</small>
+          </div>
+          <b class="big" id="deny-total">0</b>
+        </div>
+        <ul class="deny-list" id="deny-list"><li class="muted">Belum ada penolakan.</li></ul>
+        <div class="sec-sep"></div>
+        <span class="kpi-lbl">Anomali aktif</span>
+        <ul class="anom-list" id="anom-list"><li class="muted">Tidak ada anomali.</li></ul>
+      </article>
+    </section>
+
+    <footer class="foot">Sat Set Tap · gate masuk · <span id="foot-ts">--:--</span></footer>
+
+  </main>
+</div>
+
+<!-- ── icon sprite (coolicons, MIT) ── -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-dash" viewBox="0 0 24 24"><path class="f" d="M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v5A1.5 1.5 0 0 1 9.5 12h-4A1.5 1.5 0 0 1 4 10.5zm9 8A1.5 1.5 0 0 1 14.5 12h4A1.5 1.5 0 0 1 20 13.5v5a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5z"/><path class="l" d="M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v5A1.5 1.5 0 0 1 9.5 12h-4A1.5 1.5 0 0 1 4 10.5zM13 13.5A1.5 1.5 0 0 1 14.5 12h4A1.5 1.5 0 0 1 20 13.5v5a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5zM13 5.5A1.5 1.5 0 0 1 14.5 4h4A1.5 1.5 0 0 1 20 5.5v2a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 7.5zM4 16.5A1.5 1.5 0 0 1 5.5 15h4a1.5 1.5 0 0 1 1.5 1.5v2A1.5 1.5 0 0 1 9.5 20h-4A1.5 1.5 0 0 1 4 18.5z"/></symbol>
+  <symbol id="i-gate" viewBox="0 0 24 24"><path class="f" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm4 4v10h6V7z"/><path class="l" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm4 4v10h6V7z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path class="f" d="M12 2.5 4.5 5.5v6c0 4.6 3.1 8.9 7.5 10 4.4-1.1 7.5-5.4 7.5-10v-6z"/><path class="l" d="M12 2.5 4.5 5.5v6c0 4.6 3.1 8.9 7.5 10 4.4-1.1 7.5-5.4 7.5-10v-6zm0 5v10"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path class="f" d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path class="l" d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm9 0v4h4M8.5 12h7M8.5 16h5"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path class="f" d="M12 17.5a8 8 0 0 0-4-1.1v3.1a5 5 0 0 1 8 0v-3.1a8 8 0 0 0-4 1.1z"/><path class="l" d="M2.5 9a14 14 0 0 1 19 0M5.5 12.2a10 10 0 0 1 13 0M8.5 15.4a6 6 0 0 1 7 0M12 19h.01"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path class="f" d="M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/><path class="l" d="M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zm3 0V7a4 4 0 0 1 8 0v4"/></symbol>
+  <symbol id="i-card" viewBox="0 0 24 24"><path class="f" d="M3 6h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/><path class="l" d="M3 6h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zm0 5h19M6 16h4"/></symbol>
+  <symbol id="i-tap" viewBox="0 0 24 24"><path class="f" d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v6h1v-3A1.5 1.5 0 0 1 13 5.5a1.5 1.5 0 0 1 1.5 1.5v3h1V9a1.5 1.5 0 0 1 3 0v3h1v-1a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-2.5a6 6 0 0 1-4.8-2.4L5.4 15a1.7 1.7 0 0 1 2.6-2.1L9 14V4a1.5 1.5 0 0 1 1.5-1.5z"/><path class="l" d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v6h1v-3A1.5 1.5 0 0 1 13 5.5a1.5 1.5 0 0 1 1.5 1.5v3h1V9a1.5 1.5 0 0 1 3 0v3h1v-1a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-2.5a6 6 0 0 1-4.8-2.4L5.4 15a1.7 1.7 0 0 1 2.6-2.1L9 14V4a1.5 1.5 0 0 1 1.5-1.5z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path class="f" d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/><path class="l" d="m8 12.5 2.8 2.8L16.5 9.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path class="f" d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/><path class="l" d="m9 9 6 6M15 9l-6 6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path class="f" d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/><path class="l" d="M12 7v5.5l3.5 2"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path class="f" d="M12 3 2.5 20h19z"/><path class="l" d="M12 3 2.5 20h19zM12 9.5V14M12 16.5h.01"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path class="f" d="M10.5 3a7.5 7.5 0 0 1 5.9 12.2l4.4 4.4-1.4 1.4-4.4-4.4A7.5 7.5 0 1 1 10.5 3z"/><path class="l" d="M10.5 3a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15zm5.9 12.2 4.4 4.4"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path class="l" d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M2.5 12h19"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><path class="f" d="M12 2.5c4.7 0 8.5 1.5 8.5 3.5v12c0 2-3.8 3.5-8.5 3.5S3.5 20 3.5 18V6c0-2 3.8-3.5 8.5-3.5z"/><path class="l" d="M3.5 6c0 2 3.8 3.5 8.5 3.5S20.5 8 20.5 6 16.7 2.5 12 2.5 3.5 4 3.5 6zm0 6c0 2 3.8 3.5 8.5 3.5s8.5-1.5 8.5-3.5M3.5 6v12c0 2 3.8 3.5 8.5 3.5s8.5-1.5 8.5-3.5V6"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path class="l" d="M12 3v12m-4.5-4.5L12 15l4.5-4.5M4 20h16"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" class="f"/><circle cx="12" cy="12" r="1.6" class="f"/><circle cx="19" cy="12" r="1.6" class="f"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path class="l" d="M20 12H4m6-6-6 6 6 6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path class="l" d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="i-chevrons" viewBox="0 0 24 24"><path class="l" d="m11 17-5-5 5-5m7 10-5-5 5-5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path class="f" d="M12 2a2 2 0 0 1 2 2v.5a6 6 0 0 1 4 5.6V15l2 3H4l2-3v-4.9A6 6 0 0 1 10 4.5V4a2 2 0 0 1 2-2z"/><path class="l" d="M6 12.1V10a6 6 0 0 1 12 0v2.1L20 15H4zM10 18a2 2 0 0 0 4 0"/></symbol>
+</defs></svg>
+
+<script src="/app.js"></script>
 </body>
 </html>

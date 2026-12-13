@@ -211,7 +211,23 @@ class GateRedis:
         self.r.lpush(key, latency_ms)
         self.r.ltrim(key, 0, 49)
 
-    def store_heartbeat(self, gate_id: int, rssi: int = 0):
+    def store_air_latency(self, gate_id: int, latency_ms: int):
+        """
+        Latency jalur radio (Gate -> LoRa -> Gateway -> Pi) dalam ms.
+
+        BUKAN waktu proses Redis. Dihitung dari jam gate di dalam paket
+        heartbeat/tap versus waktu terima di Pi, jadi mencakup waktu
+        udara LoRa ditambah waktu relay meneruskan. Disimpan terpisah
+        dari gate:latency supaya angka proses lokal tidak tercampur.
+        Nilai negatif (jam tidak sinkron) atau > 60 detik dibuang.
+        """
+        if latency_ms < 0 or latency_ms > 60_000:
+            return
+        key = f"gate:air-latency:{gate_id}"
+        self.r.lpush(key, latency_ms)
+        self.r.ltrim(key, 0, 49)
+
+    def store_heartbeat(self, gate_id: int, rssi: int = 0, gate_uptime: int = -1):
         """Simpan heartbeat dari gate node ke Redis."""
         from datetime import datetime
         key = f"gate:heartbeat:{gate_id}"
@@ -220,6 +236,7 @@ class GateRedis:
             "gate_id":        gate_id,
             "last_heartbeat": now,
             "rssi":           rssi,
+            "gate_uptime_s":  gate_uptime,
         })
         # TTL: expired setelah 10 menit (cleanup otomatis jika gate mati total)
         self.r.expire(key, 600)

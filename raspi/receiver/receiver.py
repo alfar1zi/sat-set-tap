@@ -69,6 +69,44 @@ def parse_serial_line(line: str):
     return None
 
 
+# Gate tidak punya RTC, jadi timestamp paket adalah detik sejak boot gate.
+# Untuk satu gate, berlaku:
+#
+#   received_at - packet_ts  =  boot_gate(di jam Pi)  +  latency_radio
+#
+# Suku pertama konstan selama gate hidup, suku kedua hanya beberapa ratus
+# milidetik. Jadi nilai minimum ekspresi itu = waktu boot gate, dan
+# latency = (received_at - packet_ts) - boot. Selisih ini mengukur waktu
+# tempuh nyata: udara LoRa + antrean relay + serial gateway.
+#
+# Dua penyesuaian:
+#   - Gate reboot: packet_ts kembali kecil, jadi raw melompat naik.
+#     Dideteksi dari packet_ts yang MUNDUR, lalu acuan diambil ulang.
+#   - Hasil > 10 detik tidak fisis untuk LoRa; itu tanda jam gate
+#     melompat, jadi acuan diambil ulang dan sampel dibuang.
+_gate_boot: dict    = {}
+_gate_last_ts: dict = {}
+
+
+def air_latency_ms(gate_id: int, packet_ts: int, received_at: float) -> int:
+    """Latency jalur radio dalam ms (gate kirim -> Pi terima)."""
+    raw  = received_at - packet_ts
+    last = _gate_last_ts.get(gate_id)
+    rebooted = last is not None and packet_ts < last - 2
+
+    if rebooted or gate_id not in _gate_boot:
+        _gate_boot[gate_id]    = raw
+        _gate_last_ts[gate_id] = packet_ts
+        return 0
+
+    _gate_last_ts[gate_id] = packet_ts
+    latency = round((raw - _gate_boot[gate_id]) * 1000)
+    if latency > 10_000:
+        _gate_boot[gate_id] = raw
+        return 0
+    return max(latency, 0)
+
+
 def handle_packet(hex_str: str, rssi: int, db: GateRedis):
     received_at = time.time()
     try:
@@ -78,7 +116,9 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
         return
 
     if packet.command == Command.HEARTBEAT:
-        db.store_heartbeat(packet.gate_id, rssi=rssi)
+        air_ms = air_latency_ms(packet.gate_id, packet.timestamp, received_at)
+        db.store_air_latency(packet.gate_id, air_ms)
+        db.store_heartbeat(packet.gate_id, rssi=rssi, gate_uptime=packet.timestamp)
         log.debug(f"❤️ HEARTBEAT | Gate {packet.gate_id} | RSSI: {rssi}")
         # Heartbeat membawa status lock gate di byte ke-4 paket, yang
         # terparse sebagai byte kedua ktp_uid (layout heartbeat:

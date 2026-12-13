@@ -35,6 +35,16 @@ def api_network():
     return gate_service.get_network()
 
 
+@router.get("/deny-reasons")
+def api_deny_reasons():
+    return gate_service.get_deny_reasons()
+
+
+@router.get("/quota")
+def api_quota():
+    return gate_service.get_quota()
+
+
 @router.get("/log")
 def api_log(limit: int = 100):
     return [json.loads(e) for e in r.lrange("gate:log", 0, limit - 1)]

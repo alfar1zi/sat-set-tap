@@ -23,15 +23,13 @@ from backend.services import gate_service
 from backend.services.redis_service import r
 from backend.services.websocket_manager import manager
 
-# Import AnomalyDetector & DensityPredictor dari raspi/receiver/
+# Import AnomalyDetector dari raspi/receiver/
 import sys, os
 _BASE = os.path.join(os.path.dirname(__file__), "../..")
-sys.path.insert(0, os.path.join(_BASE, "receiver"))  # anomaly.py, predictor.py
+sys.path.insert(0, os.path.join(_BASE, "receiver"))  # anomaly.py
 from anomaly import AnomalyDetector
-from predictor import DensityPredictor
 
-detector  = AnomalyDetector(r)
-predictor = DensityPredictor(r)
+detector = AnomalyDetector(r)
 
 router = APIRouter(tags=["websocket"])
 
@@ -61,13 +59,14 @@ async def broadcast_loop():
         try:
             if manager.active:
                 payload = {
-                    "type":      "snapshot",
-                    "stats":     gate_service.get_stats(),
-                    "analytics": gate_service.get_analytics(),
-                    "anomaly":   detector.get_summary(),
-                    "network":   gate_service.get_network(),
-                    "forecast":  predictor.get_forecast(),
-                    "log":       [
+                    "type":        "snapshot",
+                    "stats":       gate_service.get_stats(),
+                    "analytics":   gate_service.get_analytics(),
+                    "anomaly":     detector.get_summary(),
+                    "network":     gate_service.get_network(),
+                    "quota":       gate_service.get_quota(),
+                    "deny_reasons": gate_service.get_deny_reasons(),
+                    "log":         [
                         json.loads(e)
                         for e in r.lrange("gate:log", 0, 49)
                     ],

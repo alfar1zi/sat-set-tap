@@ -76,6 +76,88 @@ def get_stats() -> dict:
     }
 
 
+# Alasan penolakan yang mungkin muncul di gate:log
+DENY_REASONS = {
+    "denied_unregistered": "Kartu belum terdaftar",
+    "denied_token_empty":  "Kuota habis",
+    "denied_locked":       "Gate terkunci",
+}
+
+# Jendela waktu untuk panel "Kenapa ditolak"
+DENY_WINDOW_MIN = 5
+
+
+def get_deny_reasons() -> dict:
+    """
+    Hitung alasan penolakan dalam DENY_WINDOW_MIN menit terakhir.
+
+    Dipakai panitia saat acara: kalau banyak orang ditolak, panel ini
+    menunjukkan sebabnya tanpa perlu buka terminal. Sumbernya gate:log
+    (500 entri terakhir), jadi tidak perlu key Redis baru.
+    """
+    cutoff = time.time() - DENY_WINDOW_MIN * 60
+    counts = {k: 0 for k in DENY_REASONS}
+    last   = {}
+    total  = 0
+
+    for raw in r.lrange("gate:log", 0, 499):
+        try:
+            e  = json.loads(raw)
+            ts = e.get("server_timestamp") or e.get("timestamp") or ""
+            if not ts:
+                continue
+            dt = datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S")
+            if dt.timestamp() < cutoff:
+                continue
+            status = e.get("status", "")
+            if status not in DENY_REASONS:
+                continue
+            counts[status] += 1
+            total          += 1
+            last[status]    = ts[11:19]
+        except Exception:
+            continue
+
+    return {
+        "window_min": DENY_WINDOW_MIN,
+        "total":      total,
+        "reasons": [
+            {
+                "status": k,
+                "label":  label,
+                "count":  counts[k],
+                "last":   last.get(k, "-"),
+            }
+            for k, label in DENY_REASONS.items()
+        ],
+    }
+
+
+def get_quota() -> dict:
+    """
+    Sisa kuota keseluruhan: berapa peserta terdaftar vs berapa yang
+    sudah masuk. Angka yang paling sering ditanya panitia.
+
+    "Sudah masuk" dihitung dari peserta TERDAFTAR yang punya
+    last_entry, BUKAN dari gate:counter:total_entry. Counter itu
+    kumulatif dan tidak di-reset saat data peserta dihapus, sehingga
+    bisa melebihi jumlah terdaftar (pernah terukur 3 masuk dari 1
+    terdaftar) dan menghasilkan persentase di atas 100.
+    """
+    reg    = r.scard("gate:registered:all") or 0
+    entered = 0
+    for uid in r.smembers("gate:registered:all"):
+        last = r.hget(f"gate:registered:{uid}", "last_entry")
+        if last and last != "-":
+            entered += 1
+    return {
+        "registered":      reg,
+        "entered":         entered,
+        "not_entered":     max(reg - entered, 0),
+        "percent_entered": round(entered / reg * 100, 1) if reg else 0.0,
+    }
+
+
 def get_analytics() -> dict:
     """
     Data untuk chart tap per menit, per gate.
