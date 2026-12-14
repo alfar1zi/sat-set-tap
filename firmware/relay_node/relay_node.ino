@@ -80,10 +80,11 @@ unsigned long forwardAt[QUEUE_SLOTS];
 bool hasPending[QUEUE_SLOTS] = {false, false};
 int  qHead = 0;   // slot yang akan dikirim berikutnya
 int  qCount = 0;  // jumlah slot terisi
-// Dipakai relay cadangan: kalau true, paket batal dipancar karena relay
-// lain sudah meneruskannya.
-bool    pendingCancel = false;
-uint32_t pendingKey   = 0;      // (gate<<24) ^ uid32, penanda paket yang sama
+// Penanda & bendera "batal" PER SLOT. Sebelumnya hanya satu pasang untuk
+// dua slot: begitu slot baru masuk, slot lama kehilangan penandanya, jadi
+// relay cadangan tidak bisa membatalkan paket yang lebih tua.
+uint32_t pendingKeyArr[QUEUE_SLOTS]    = {0, 0};      // (gate<<24) ^ uid32
+bool     pendingCancelArr[QUEUE_SLOTS] = {false, false};
 
 // ── Response listening state ─────────────────────────────────
 bool respListening = false;
@@ -184,9 +185,10 @@ void flushPending() {
   if (qCount == 0) return;
   int s = qHead;
 
-  if (pendingCancel) {
-    Serial.printf("[FAILOVER] Relay lain sudah forward — batal pancar (relay %d)\n", RELAY_ID);
-    pendingCancel = false;
+  if (pendingCancelArr[s]) {
+    Serial.printf("[FAILOVER] Relay lain sudah forward — batal pancar slot %d (relay %d)\n", s, RELAY_ID);
+    pendingCancelArr[s] = false;
+    pendingKeyArr[s]    = 0;
     hasPending[s] = false;
     pendingPkt[s] = "";
     qHead = (qHead + 1) % QUEUE_SLOTS; qCount--;
@@ -273,12 +275,14 @@ void handlePacket() {
   // ── Deteksi relay lain sudah meneruskan paket ini ────────
   // Relay lain memancar dengan hop yang sudah dikurangi, jadi paket yang
   // kita dengar dengan hop+1 dari yang kita pegang adalah salinan relay itu.
-  if (qCount > 0 && !pendingCancel && RELAY_ID > 1) {
+  if (qCount > 0 && RELAY_ID > 1) {
     uint32_t key = ((uint32_t)gateId << 24) ^ uid32;
-    if (key == pendingKey) {
-      pendingCancel = true;
-      Serial.printf("[FAILOVER] Dengar relay lain forward gate:%d UID:%08X — batalkan slot sendiri\n",
-                    gateId, uid32);
+    for (int i = 0; i < QUEUE_SLOTS; i++) {
+      if (hasPending[i] && pendingKeyArr[i] == key && !pendingCancelArr[i]) {
+        pendingCancelArr[i] = true;
+        Serial.printf("[FAILOVER] Dengar relay lain forward gate:%d UID:%08X — batal slot %d\n",
+                      gateId, uid32, i);
+      }
     }
   }
 
@@ -310,13 +314,17 @@ void handlePacket() {
     ? TX_SLOT_MS + random(0, 10)
     : (TX_SLOT_MS * 2) + random(0, 10);
 
-  // Antre di slot bebas. Kalau antrean penuh, paket TERTUA dikirim
-  // sekarang (bukan dibuang, bukan ditimpa) lalu slot itu dipakai.
+  // Antre di slot bebas. Kalau antrean penuh, paket TERTUA DIBUANG tanpa
+  // memancar: memancar seketika melanggar disiplin slot dan bisa menabrak
+  // slot relay lain. Lebih baik kehilangan satu paket daripada merusak
+  // anti-tabrakan (gate akan retry untuk tap).
   if (qCount == QUEUE_SLOTS) {
     int oldest = qHead;
-    txLoRa(pendingPkt[oldest]);
-    Serial.printf("[FWD-PENUH] antrean penuh, kirim tertua: %s\n", pendingPkt[oldest].c_str());
-    hasPending[oldest] = false;
+    Serial.printf("[FWD-PENUH] antrean penuh — buang tertua: %s\n", pendingPkt[oldest].c_str());
+    hasPending[oldest]       = false;
+    pendingCancelArr[oldest] = false;
+    pendingKeyArr[oldest]    = 0;
+    pendingPkt[oldest]       = "";
     qHead = (qHead + 1) % QUEUE_SLOTS;
     qCount--;
   }
@@ -327,12 +335,12 @@ void handlePacket() {
       delayMs = forwardAt[lastSlot] - millis() + TX_SLOT_MS;
   }
   int slot = (qHead + qCount) % QUEUE_SLOTS;
-  pendingPkt[slot] = forwardPkt;
-  forwardAt[slot]  = millis() + delayMs;
-  hasPending[slot] = true;
+  pendingPkt[slot]       = forwardPkt;
+  forwardAt[slot]        = millis() + delayMs;
+  hasPending[slot]       = true;
+  pendingCancelArr[slot] = false;
+  pendingKeyArr[slot]    = ((uint32_t)gateId << 24) ^ uid32;
   qCount++;
-  pendingCancel = false;
-  pendingKey    = ((uint32_t)gateId << 24) ^ uid32;
 
   // Catat UID+gate untuk response listening (TAP_REQ dan EXIT_REQ)
   if (cmd == CMD_TAP_REQ || cmd == CMD_EXIT_REQ) {
