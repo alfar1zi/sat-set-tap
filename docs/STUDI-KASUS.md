@@ -59,17 +59,19 @@ Itu 24 byte di udara. Preamble 8, coding rate 4/5. Airtime dihitung eksak:
 
 | Konfigurasi | Airtime | Paket/detik | Paket/menit |
 |---|---:|---:|---:|
-| SF7 BW125 | 77,3 ms | 12,9 | 776 |
-| **SF9 BW125 (dipakai)** | **247,8 ms** | **4,0** | **242** |
-| SF10 BW125 | 454,7 ms | 2,2 | 132 |
-| SF12 BW125 | 1490,9 ms | 0,7 | 40 |
-| SF7 BW250 | 38,7 ms | 25,9 | 1552 |
-| SF9 BW250 | 123,9 ms | 8,1 | 484 |
+| SF7 BW125 | 56,6 ms | 17,7 | 1060 |
+| **SF9 BW125 (dipakai)** | **205,8 ms** | **4,9** | **292** |
+| SF10 BW125 | 370,7 ms | 2,7 | 162 |
+| SF12 BW125 | 1482,8 ms | 0,7 | 40 |
 
-Catatan jujur: perkiraan awal di dokumen proyek menyebut ~206 ms untuk SF9, dan itu
-ternyata **lebih dekat** ke kenyataan (248 ms) daripada hitungan 165 ms yang pernah ditulis
-di laporan ini. Kesalahannya: menganggap payload 12 byte, padahal yang dikirim 24 karakter
-hex. 12 byte hanya ukuran paket biner sebelum dikonversi.
+Angka ini memakai Low Data Rate Optimization (DE) yang benar (aktif hanya SF11-SF12
+pada BW125) dan **CRC radio dimatikan**, karena firmware tidak pernah memanggil
+`LoRa.enableCrc()`. CRC aplikasi dua byte sudah ada di dalam 24 karakter hex.
+
+Catatan jujur: perkiraan awal ~206 ms untuk SF9 hampir tepat (205,8 ms). Dua versi
+yang pernah salah: 165 ms (menganggap payload 12 byte, padahal yang dikirim 24 karakter
+hex) dan 247,8 ms (menganggap DE aktif di SF9 dan CRC radio menyala). 12 byte hanya ukuran
+paket biner sebelum dikonversi.
 
 ### 2.2 Kenapa "paket/detik" bukan "orang/detik"
 
@@ -78,8 +80,8 @@ kira-kira setengah dari angka paket:
 
 | Lalu lintas | Kapasitas ideal |
 |---|---|
-| Gate langsung ke gateway, SF9 | ~2 tap/detik (~121/menit) |
-| Lewat satu relay (empat frame) | ~1 tap/detik (~61/menit) |
+| Gate langsung ke gateway, SF9 | ~2,4 tap/detik (~146/menit) |
+| Lewat satu relay (empat frame) | ~1,2 tap/detik (~73/menit) |
 | Gate langsung, SF7 | ~6,5 tap/detik (~388/menit) |
 
 Angka ini **batas atas**; retry, heartbeat, tabrakan, dan waktu orang melewati palang belum
@@ -158,15 +160,14 @@ bisa memberi −85 dBm. Untuk jarak nyata, harus diukur dengan uji lapangan.
 
 | Sumber | Angka |
 |---|---|
-| Radio SF9, satu kanal, dua arah | ~121 tap/menit (langsung), ~61/menit (lewat relay) |
+| Radio SF9, satu kanal, dua arah | ~146 tap/menit (langsung), ~73/menit (lewat relay) |
 | Radio SF7 BW125 | 3,2× lebih cepat (~194/menit lewat relay, ~388/menit langsung) |
 | Komputasi Pi | ~160 tap/detik (tidak membatasi) |
 | Kedatangan 3.000 orang dalam 15 menit | 200 orang/menit — melebihi kapasitas SF9 |
 | Kedatangan 3.000 orang dalam 30 menit | 100 orang/menit — mendekati batas |
 | Kedatangan 3.000 orang dalam 60 menit | 50 orang/menit |
 
-Pada data yang ada, 50 orang/menit hanya menyisakan ~7 tap di bawah batas 61/menit lewat
-relay. **Kapasitas jalur fisik belum pernah diuji**, jadi "aman" belum bisa diklaim untuk
+Pada data yang ada, 50 orang/menit menyisakan ~23 tap di bawah batas 73/menit lewat relay. **Kapasitas jalur fisik belum pernah diuji**, jadi "aman" belum bisa diklaim untuk
 angka berapa pun.
 
 Kesimpulan: **kapasitas bergantung pada profil kedatangan, bukan total tiket**, dan batas

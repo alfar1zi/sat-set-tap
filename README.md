@@ -20,9 +20,9 @@ Sat Set Tap menjawab keduanya: e-KTP dibaca di gate dan keputusannya dibuat di R
 Pi lokal lewat LoRa, jadi tetap jalan saat internet mati.
 
 Soal kecepatan, kami belum punya uji pembanding terhadap QR. Yang bisa dihitung: satu tap
-butuh request + balasan, masing-masing 248 ms di SF9 BW125 (24 karakter hex di udara),
-jadi ~0,5 detik untuk pertukaran radio, ditambah waktu servo membuka. Angka itu batas
-model, bukan hasil pengukuran antrean.
+butuh request + balasan, masing-masing 206 ms di SF9 BW125 (24 karakter hex di udara, CRC
+radio dimatikan), jadi ~0,4 detik untuk pertukaran radio, ditambah waktu servo membuka.
+Angka itu batas model, bukan hasil pengukuran antrean.
 
 ---
 
