@@ -461,36 +461,59 @@ para(doc,
 # ── III.3 Jangkauan ──
 sub(doc, "III.3. Jangkauan dan Propagasi")
 para(doc,
-     "Jangkauan tidak diukur secara langsung pada laporan ini. Yang terukur adalah RSSI pada satu titik: "
-     "gateway menerima paket gate pada -81 sampai -89 dBm, dan relay meneruskan pada -66 sampai -84 dBm. "
-     "Sensitivitas SX1278 SF9 BW125 tanpa CRC radio adalah -129,5 dBm (dihitung dari -174 dBm/Hz + "
-     "10log(BW) + NF 6 dB + SNR minimum -12,5 dB, dan cocok dengan datasheet -129 dBm). Dari situ margin "
-     "link terukur 40,5 sampai 48,5 dB.")
-para(doc,
-     "Jarak di Tabel III.3 dihitung dari margin itu dengan eksponen redaman per lingkungan, setelah "
-     "dikalibrasi: titik ukur 10 m dipakai sebagai acuan, lalu jarak maksimum = 10 m x "
-     "10^(margin/10n). Angka pada kolom pertama adalah jarak bila titik ukur 10 m; kolom kedua adalah "
-     "bila titik ukur 5 m. Keduanya ditampilkan agar pembaca tahu bahwa hasil bergantung pada asumsi "
-     "jarak titik ukur, bukan hanya pada model propagasi.", before=6)
+     "Jangkauan tidak diukur secara langsung pada laporan ini, dan RSSI yang tercatat tidak dapat dipakai "
+     "untuk menghitung jarak. Ada dua sebab: jarak saat RSSI -81 sampai -89 dBm dicatat tidak pernah "
+     "direkam, dan pengukuran itu dilakukan pada firmware lama dengan daya 17 dBm, sedangkan firmware "
+     "sekarang memakai 12 dBm. Memakai angka itu sebagai titik kalibrasi akan menghasilkan jarak yang "
+     "salah dan terlalu optimistis. Karena itu Tabel III.3 disusun dari pengukuran pihak lain yang "
+     "mencatat jarak dan dayanya, bukan dari RSSI sistem ini.")
 rows = [
-    ["Luar ruangan, pandangan bebas (LOS)", "531 \u2013 2.661 m", "265 \u2013 1.330 m", "2,0", "DIMODELKAN"],
-    ["Koridor panjang dalam gedung", "425 \u2013 2.130 m", "212 \u2013 1.065 m", "1,8", "DIMODELKAN"],
-    ["Gedung, ruang terbuka (aula/plaza)", "40 \u2013 199 m", "20 \u2013 100 m", "2,53", "DIMODELKAN"],
-    ["Gedung, banyak dinding", "22 \u2013 112 m", "11 \u2013 56 m", "3,0", "DIMODELKAN"],
-    ["Beda satu lantai (+5,5 dB)", "24 \u2013 122 m", "12 \u2013 61 m", "2,53", "DIMODELKAN"],
-    ["Beda dua lantai (+11,0 dB)", "15 \u2013 73 m", "7 \u2013 37 m", "2,53", "DIMODELKAN"],
-    ["Gedung berlorong sempit (n=4,0)", "8 \u2013 41 m", "4 \u2013 20 m", "4,0", "DIMODELKAN"],
+    ["Pesisir terbuka, LOS, penerima di menara 70 m",
+     "7,3 km (packet loss 56,8%)", "-109 dBm pada 2,5 km", "SX1278 433 MHz, TTGO T-Beam", "Kusuma dkk. (2024)"],
+    ["Urban 433 MHz", "sampai 4,8 km", "-", "LoRa 433 MHz", "Jorke dkk. (2017)"],
+    ["Laju data tinggi, 433 MHz", "3 km, packet loss < 1%", "-", "LoRa 433 MHz", "Zhang dkk. (2020)"],
+    ["Dalam gedung empat lantai", "n = 2,53; 5,52 dB per lantai", "shadowing 6,93 dB", "LoRa 433 MHz", "Lira (2026)"],
+    ["Hutan/vegetasi lebat", "packet loss sampai 86%", "-", "E32-30dBm 433 MHz", "Wiyadi dkk. (2020)"],
 ]
-table(doc, "III.3", "Perkiraan Jangkauan per Kondisi Lingkungan (meter)",
-      ["Kondisi", "Acuan 10 m", "Acuan 5 m", "Eksponen n", "Status"],
-      rows, widths=[6.0, 3.4, 3.4, 2.2, 2.6], size=9,
-      source="Model penulis dari RSSI terukur; eksponen redaman dan redaman lantai dari Lira (2026)")
+table(doc, "III.3a", "Jangkauan Terukur pada Literatur 433 MHz",
+      ["Kondisi", "Jangkauan terukur", "Catatan", "Perangkat", "Sumber"],
+      rows, widths=[4.4, 3.4, 3.0, 3.4, 2.6], size=8,
+      source="Ringkasan penulis dari lima publikasi; kondisi dan daya berbeda-beda, lihat catatan")
 para(doc,
-     "Eksponen redaman 2,53 dan redaman lantai 5,52 dB diambil dari studi pengukuran 433 MHz di gedung "
-     "empat lantai dengan perangkat LoRa sejenis (Lira, 2026); nilai itu hasil pengukuran di frekuensi "
-     "yang sama, bukan asumsi. Nilai lain (1,8 untuk koridor, 3,0 untuk banyak dinding, 4,0 untuk lorong "
-     "sempit) adalah rentang lazim dalam literatur propagasi dan tidak diukur pada sistem ini. Semua angka "
-     "pada tabel ini berstatus DIMODELKAN: belum ada pengukuran jarak sungguhan.", before=4)
+     "Dari baris pertama dapat diturunkan redaman tambahan di luar ruang bebas (free space). Pada 2,5 km, "
+     "FSPL teoretis 433,5 MHz adalah 93,1 dB. Dengan daya pancar sekitar 20 dBm dan RSSI -109 dBm, "
+     "selisihnya 35,9 dB. Angka 35,9 dB inilah yang dipakai sebagai redaman tambahan pada model, dan ia "
+     "mencakup ketidakefisienan antena modul murah, zona Fresnel, serta redaman vegetasi dan permukaan. "
+     "Tanpa angka ini, perhitungan link budget murni memberi jangkauan puluhan kilometer yang tidak "
+     "pernah terjadi di lapangan.", before=4)
+para(doc,
+     "Tabel III.3b memakai model itu untuk konfigurasi sekarang: daya 12 dBm, SF9, BW125, sensitivitas "
+     "-129,5 dBm, dan redaman tambahan 35,9 dB. Tiga kolom dibedakan menurut margin yang disisakan. "
+     "Kolom optimal adalah jarak ketika RSSI masih -110 dBm atau lebih baik, yaitu 19,5 dB di atas "
+     "sensitivitas; ini angka yang dipakai untuk perencanaan. Kolom andal menyisakan 10 dB, dan kolom "
+     "batas absolut adalah titik ketika sinyal tepat menyentuh sensitivitas, yang secara praktik sudah "
+     "tidak dapat diandalkan.", before=6)
+rows = [
+    ["Luar ruangan, pandangan bebas (LOS)", "1,1 km", "3,3 km", "10 km (batas horizon)", "2,0", "35,9"],
+    ["Luar ruangan, terhalang bangunan", "50 m", "104 m", "223 m", "3,0", "45,9"],
+    ["Luar ruangan, pepohonan lebat", "34 m", "71 m", "152 m", "3,0", "50,9"],
+    ["Dalam gedung, aula atau plaza", "163 m", "386 m", "960 m", "2,53", "40,9"],
+    ["Dalam gedung, banyak dinding", "34 m", "71 m", "152 m", "3,0", "50,9"],
+    ["Beda satu lantai", "98 m", "234 m", "581 m", "2,53", "46,4"],
+    ["Beda dua lantai", "60 m", "141 m", "351 m", "2,53", "51,9"],
+]
+table(doc, "III.3b", "Perkiraan Jangkauan Sistem Sekarang (12 dBm, SF9, BW125)",
+      ["Kondisi", "Optimal (RSSI \u2265 -110)", "Andal (margin 10 dB)", "Batas absolut", "n", "Redaman tambahan (dB)"],
+      rows, widths=[4.6, 2.8, 2.8, 2.8, 1.2, 2.8], size=8,
+      source="Model penulis, dikalibrasi dari Kusuma dkk. (2024); eksponen indoor dari Lira (2026)")
+para(doc,
+     "Angka indoor pada Tabel III.3b adalah yang paling lemah dasarnya, karena redaman tambahan 35,9 dB "
+     "dikalibrasi dari pengukuran luar ruangan dengan penerima di ketinggian 70 m, sedangkan di dalam "
+     "gedung ada dinding, logam, dan tubuh orang yang tidak terwakili satu angka pun. Untuk perencanaan "
+     "acara, pakai kolom optimal dan tetap ukur di lokasi. Prosedurnya: letakkan gateway di posisi "
+     "akhir, bawa gate berjalan menjauh sambil mencatat RSSI tiap 5 m, lalu tentukan jarak ketika RSSI "
+     "melewati -110 dBm. Pengukuran itu memakan waktu kurang dari 15 menit dan menggantikan seluruh "
+     "perkiraan pada tabel ini.", before=4)
 
 # ── III.4 Keramaian ──
 sub(doc, "III.4. Kapasitas Keramaian")
@@ -595,8 +618,8 @@ sub(doc, "IV.1. Kesimpulan")
 for i, t in enumerate([
     "Kapasitas sistem ditentukan radio dan servo, bukan Raspberry Pi. Pada SF9, satu gate melayani sekitar 146 tap per menit bila langsung, 73 per menit via relay, dan sekitar 12-15 orang per menit karena waktu servo.",
     "Airtime harus dihitung dari 24 byte hex, bukan 12 byte biner. Nilai SF9 yang benar adalah 205,8 ms (CRC radio dimatikan pada firmware).",
-    "Jangkauan sangat bergantung lingkungan. Pada kondisi terpasang, margin link 40 sampai 48 dB, cukup untuk satu ruangan sampai gedung dengan banyak dinding, tetapi beda lantai memerlukan relay.",
-    "Pita 433 MHz di Indonesia adalah 433,05-434,79 MHz dengan EIRP 12,15 dBm. Konfigurasi sekarang (433,000 MHz, 17 dBm) perlu disesuaikan.",
+    "Jangkauan sangat bergantung lingkungan. Untuk perencanaan, model yang dikalibrasi literatur memberi 1,1 km di luar ruangan berpandangan bebas dan 163 m di dalam aula, dengan catatan bahwa seluruh angka indoor belum diukur langsung pada sistem ini.",
+    "Pita 433 MHz di Indonesia adalah 433,05-434,79 MHz dengan EIRP 12,15 dBm. Konfigurasi sudah diperbaiki menjadi 433,5 MHz dan 12 dBm; bila antena 2 dBi dipakai, daya perlu diturunkan lagi ke 10 dBm.",
     "Sistem layak sebagai pilot satu sampai dua gate, belum sebagai satu-satunya jalur masuk untuk acara besar.",
 ], 1):
     p = doc.add_paragraph()
@@ -637,6 +660,10 @@ refs = [
     "Ferreira, Ana Elisa., Fernando M. Ortiz., Luis Henrique M. K. Costa., Brandon Foubert., Ibrahim Amadou., dan Nathalie Mitton. 2020. A Study of the LoRa Signal Propagation in Forest, Urban, and Suburban Environments. Annals of Telecommunications, 75: 333-351.",
     "Lira, Gabriel Nascimento., dkk. 2026. Measurement-Based Modeling of Large-Scale and Time-Varying Small-Scale Fading for LoRa in Indoor Multi-Floor Environments. Sensors, 26(4): 1152.",
     "Nohl, Karsten., dan Starbug Plotz. 2008. Mifare Classic: Completely Broken. Berlin: Chaos Communication Congress.",
+    "Kusuma, Hollanda Arief., M. Fadzil Hanafi., Tonny Suhendra., dan Nadya Oktaviani. 2024. Testing the Range and Analysis of WSN LoRa SX1278 Parameters in Coastal Areas. TELKA: Jurnal Telekomunikasi, Elektronika, Komputasi, dan Kontrol, 10(2): 168-177.",
+    "Jorke, Patrick., Sebastian Bocker., Fabian Liedmann., dan Christian Wietfeld. 2017. Urban Channel Models for Smart City IoT-Networks Based on Empirical Measurements of LoRa-Links at 433 and 868 MHz. Dortmund: IEEE 28th Annual International Symposium on Personal, Indoor, and Mobile Radio Communications (PIMRC).",
+    "Zhang, Zhao., Bo Zhang., dan Xin Zhang. 2020. Performance Research of LoRa at High Transmission Rate. Journal of Physics: Conference Series, 1544(1): 012177.",
+    "Wiyadi, Eko., Raden Nur Setiadi., dan Lalu Umar. 2020. Effect of Vegetation Profile and Air Data Rate on Packet Loss Performance of LoRa E32-30dBm 433 MHz as a Wireless Data Transmission. Journal of Physics: Conference Series, 1655(1): 012015.",
 ]
 for i, r in enumerate(refs, 1):
     p = doc.add_paragraph()

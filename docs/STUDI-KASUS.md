@@ -124,35 +124,39 @@ Artinya jalur Python di Pi sanggup **~160 tap/detik**. Ini jauh di atas kapasita
 
 ## 4. Jangkauan Radio
 
-### 4.1 Metode
+> Versi lengkap dan terkalibrasi ada di `STUDI-KASUS.docx` (Tabel III.3a dan III.3b).
+> Angka di bawah ringkasan singkatnya; DOCX adalah acuan.
 
-Link budget: daya pancar 17 dBm + antena 2 dBi (tx) + 2 dBi (rx) − sensitivitas SX1278.
-Model path loss log-distance dengan eksponen lingkungan *n* yang berbeda per kondisi.
-LOS dibatasi horizon radio, bukan hasil rumus yang tak terbatas.
+### 4.1 Mengapa RSSI terukur tidak bisa dipakai menghitung jarak
 
-### 4.2 Hasil (SF9 BW125, dipakai sekarang)
+RSSI yang tercatat di perangkat (−81 sampai −89 dBm) **tidak dapat** dikonversi ke jarak,
+karena dua hal: jarak saat pengukuran tidak pernah direkam, dan pengukuran itu dilakukan pada
+firmware lama dengan daya 17 dBm, sedangkan firmware sekarang 12 dBm. Konversi dari angka itu
+selalu menghasilkan jarak yang terlalu optimistis.
 
-| Kondisi | Jangkauan model |
-|---|---:|
-| Luar ruang, line-of-sight | ~6,2 km (batas horizon antena 1,5 m) |
-| Luar ruang, kerumunan/pohon (n=2,6) | ~2 km |
-| Dalam gedung, hall/koridor (n=2,8) | ~1,1 km |
-| Dalam gedung, banyak dinding (n=3,3) | ~180 m |
-| Terhalang bangunan/metal (n=3,7) | ~60 m |
+### 4.2 Kalibrasi dari literatur
 
-### 4.3 Kalibrasi dengan RSSI terukur
+Titik acuan dipakai dari pengukuran pihak lain yang mencatat jarak dan daya: Kusuma dkk. (2024,
+TELKA) mengukur RSSI **−109 dBm pada 2,5 km** dengan SX1278 433 MHz, penerima di menara 70 m.
+FSPL teoretis pada 2,5 km/433,5 MHz = 93,1 dB; dengan daya ~20 dBm, selisihnya **35,9 dB**.
+Angka 35,9 dB itu dipakai sebagai redaman tambahan (antena modul murah, Fresnel, vegetasi).
 
-RSSI nyata yang tercatat di perangkat (gate -> gateway lewat relay, dalam ruangan):
-**−81 sampai −89 dBm**. Dari angka itu, path loss ≈ 106 dB, yang setara dengan:
+### 4.3 Hasil model (12 dBm, SF9, BW125, sensitivitas −129,5 dBm)
 
-| Asumsi lingkungan | Jarak perkiraan |
-|---|---:|
-| n = 2,0 (ruang terbuka) | ~11 km (tidak realistis, ada pantulan) |
-| n = 2,8 (indoor) | ~770 m |
-| n = 3,3 (banyak dinding) | ~280 m |
+"Optimal" = RSSI masih ≥ −110 dBm (19,5 dB margin) — angka untuk perencanaan.
 
-Penting: nilai RSSI itu **bukan jarak fisik**. Antena yang berdekatan dengan orientasi buruk
-bisa memberi −85 dBm. Untuk jarak nyata, harus diukur dengan uji lapangan.
+| Kondisi | Optimal | Andal (10 dB) | Batas absolut |
+|---|---:|---:|---:|
+| Luar ruangan, LOS | 1,1 km | 3,3 km | 10 km (horizon) |
+| Luar ruangan, terhalang bangunan | 50 m | 104 m | 223 m |
+| Luar ruangan, pepohonan | 34 m | 71 m | 152 m |
+| Dalam gedung, aula/plaza | 163 m | 386 m | 960 m |
+| Dalam gedung, banyak dinding | 34 m | 71 m | 152 m |
+| Beda satu lantai | 98 m | 234 m | 581 m |
+| Beda dua lantai | 60 m | 141 m | 351 m |
+
+Angka indoor paling lemah dasarnya (kalibrasi berasal dari luar ruangan). Untuk acara, ukur di
+lokasi: bawa gate menjauh sambil catat RSSI tiap 5 m sampai melewati −110 dBm (< 15 menit).
 
 ---
 
