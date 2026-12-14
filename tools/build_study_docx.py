@@ -461,27 +461,36 @@ para(doc,
 # ── III.3 Jangkauan ──
 sub(doc, "III.3. Jangkauan dan Propagasi")
 para(doc,
-     "Pada konfigurasi terpasang, gateway menerima paket dari gate dengan RSSI antara -81 dan -89 dBm. "
-     "Sensitivitas SX1278 pada SF9 sekitar -129 dBm, sehingga margin link antara 40 dan 48 dB tergantung posisi (RSSI -89 sampai -81 dBm). Tabel III.3 "
-     "menerjemahkan margin itu ke perkiraan jarak untuk berbagai lingkungan, memakai eksponen redaman "
-     "literatur dan faktor redaman lantai yang terukur.")
-rows = [
-    ["Satu ruangan, tanpa penghalang", "20-40 m", "2,5", "DIMODELKAN"],
-    ["Gedung, masih terlihat", "40-80 m", "3,0", "DIMODELKAN"],
-    ["Gedung, banyak dinding", "15-30 m", "4,0", "DIMODELKAN"],
-    ["Beda satu lantai", "sampai ~25 m", "2,53 + 5,52 dB/lantai", "LITERATUR"],
-    ["Beda dua lantai atau lebih", "tidak andal", "> 50 dB", "LITERATUR"],
-    ["Luar ruangan, terhalang bangunan", "150-250 m", "3,8", "LITERATUR"],
-    ["Luar ruangan, pepohonan lebat", "200-250 m", "4,2", "LITERATUR"],
-    ["Luar ruangan, line-of-sight", "1-4 km", "2,0", "LITERATUR"],
-]
-table(doc, "III.3", "Perkiraan Jangkauan per Kondisi Lingkungan",
-      ["Kondisi", "Perkiraan jangkauan", "Eksponen redaman", "Status"],
-      rows, widths=[6.2, 4.0, 4.2, 2.6], size=9,
-      source="Model penulis dengan parameter Lira (2026) dan RSSI terukur; literatur lain sebagai pembanding")
+     "Jangkauan tidak diukur secara langsung pada laporan ini. Yang terukur adalah RSSI pada satu titik: "
+     "gateway menerima paket gate pada -81 sampai -89 dBm, dan relay meneruskan pada -66 sampai -84 dBm. "
+     "Sensitivitas SX1278 SF9 BW125 tanpa CRC radio adalah -129,5 dBm (dihitung dari -174 dBm/Hz + "
+     "10log(BW) + NF 6 dB + SNR minimum -12,5 dB, dan cocok dengan datasheet -129 dBm). Dari situ margin "
+     "link terukur 40,5 sampai 48,5 dB.")
 para(doc,
-     "Nilai LITERATUR berasal dari perangkat dan frekuensi yang berbeda (868 MHz, 915 MHz, antena 7 dBi), "
-     "sehingga hanya dipakai sebagai pembanding arah, bukan hasil pengukuran sistem ini.", before=4)
+     "Jarak di Tabel III.3 dihitung dari margin itu dengan eksponen redaman per lingkungan, setelah "
+     "dikalibrasi: titik ukur 10 m dipakai sebagai acuan, lalu jarak maksimum = 10 m x "
+     "10^(margin/10n). Angka pada kolom pertama adalah jarak bila titik ukur 10 m; kolom kedua adalah "
+     "bila titik ukur 5 m. Keduanya ditampilkan agar pembaca tahu bahwa hasil bergantung pada asumsi "
+     "jarak titik ukur, bukan hanya pada model propagasi.", before=6)
+rows = [
+    ["Luar ruangan, pandangan bebas (LOS)", "531 \u2013 2.661 m", "265 \u2013 1.330 m", "2,0", "DIMODELKAN"],
+    ["Koridor panjang dalam gedung", "425 \u2013 2.130 m", "212 \u2013 1.065 m", "1,8", "DIMODELKAN"],
+    ["Gedung, ruang terbuka (aula/plaza)", "40 \u2013 199 m", "20 \u2013 100 m", "2,53", "DIMODELKAN"],
+    ["Gedung, banyak dinding", "22 \u2013 112 m", "11 \u2013 56 m", "3,0", "DIMODELKAN"],
+    ["Beda satu lantai (+5,5 dB)", "24 \u2013 122 m", "12 \u2013 61 m", "2,53", "DIMODELKAN"],
+    ["Beda dua lantai (+11,0 dB)", "15 \u2013 73 m", "7 \u2013 37 m", "2,53", "DIMODELKAN"],
+    ["Gedung berlorong sempit (n=4,0)", "8 \u2013 41 m", "4 \u2013 20 m", "4,0", "DIMODELKAN"],
+]
+table(doc, "III.3", "Perkiraan Jangkauan per Kondisi Lingkungan (meter)",
+      ["Kondisi", "Acuan 10 m", "Acuan 5 m", "Eksponen n", "Status"],
+      rows, widths=[6.0, 3.4, 3.4, 2.2, 2.6], size=9,
+      source="Model penulis dari RSSI terukur; eksponen redaman dan redaman lantai dari Lira (2026)")
+para(doc,
+     "Eksponen redaman 2,53 dan redaman lantai 5,52 dB diambil dari studi pengukuran 433 MHz di gedung "
+     "empat lantai dengan perangkat LoRa sejenis (Lira, 2026); nilai itu hasil pengukuran di frekuensi "
+     "yang sama, bukan asumsi. Nilai lain (1,8 untuk koridor, 3,0 untuk banyak dinding, 4,0 untuk lorong "
+     "sempit) adalah rentang lazim dalam literatur propagasi dan tidak diukur pada sistem ini. Semua angka "
+     "pada tabel ini berstatus DIMODELKAN: belum ada pengukuran jarak sungguhan.", before=4)
 
 # ── III.4 Keramaian ──
 sub(doc, "III.4. Kapasitas Keramaian")
@@ -490,40 +499,66 @@ para(doc,
      "menentukan hasil akhir.")
 table(doc, "III.4", "Waktu Layanan per Orang pada Satu Gate",
       ["Komponen", "Durasi", "Status"],
-      [["Pertukaran radio langsung", "0,49 detik", "DIMODELKAN"],
-       ["Pertukaran radio via relay", "0,99 detik", "DIMODELKAN"],
+      [["Pertukaran radio langsung", "0,41 detik", "DIMODELKAN"],
+       ["Pertukaran radio via relay", "0,82 detik", "DIMODELKAN"],
        ["Gerak servo buka-tutup", "sekitar 3 detik", "TERUKUR"],
        ["Orang melewati palang", "1-2 detik", "BELUM DIUJI"],
        ["Total per orang", "4-5 detik", "DIMODELKAN"]],
       widths=[7.0, 5.0, 5.0], size=10, source="Perhitungan penulis")
 para(doc,
-     "Dengan 4-5 detik per orang, satu gate melayani sekitar 12-15 orang per menit, dan angka itu "
-     "ditentukan servo, bukan radio. Menaikkan SF ke yang lebih cepat tidak menambah orang per menit "
-     "secara berarti.", before=4)
-table(doc, "III.5", "Kebutuhan Gate untuk Beberapa Skenario Kedatangan",
-      ["Skenario", "Kedatangan", "Laju", "Gate dibutuhkan"],
-      [["Konser kecil", "500 orang / 30 menit", "17 /menit", "2"],
-       ["Konser sedang", "1.000 orang / 30 menit", "33 /menit", "3"],
-       ["Konser besar", "3.000 orang / 30 menit", "100 /menit", "7-9"],
-       ["Puncak sempit", "3.000 orang / 15 menit", "200 /menit", "14-17"]],
-      widths=[4.0, 5.0, 3.0, 4.0], num_cols={2}, size=10,
-      source="Perhitungan penulis, asumsi 4-5 detik per orang per gate")
+     "Ada dua plafon yang bekerja terpisah dan harus dibedakan. Pertama, plafon mekanik per gate: servo "
+     "membuka 3 detik dan orang butuh 1-2 detik melewati palang, sehingga satu gate melayani 12-15 orang "
+     "per menit. Kedua, plafon radio: satu pertukaran tap memakai dua frame LoRa (0,206 detik per frame), "
+     "dan semua gate berbagi satu kanal 125 kHz. Karena itu menambah gate tidak menambah kapasitas total "
+     "radio. Dengan 73-146 tap per menit per kanal, kapasitas sistem ditentukan jumlah kanal, bukan jumlah "
+     "gate.", before=4)
+table(doc, "III.5", "Kapasitas per Gate dan per Kanal",
+      ["Jalur", "Waktu per tap", "Tap/menit", "Orang/menit (mekanik)", "Penentu"],
+      [["Gate langsung ke gateway", "0,412 detik", "146", "12-15", "Servo"],
+       ["Gate lewat satu relay", "0,823 detik", "73", "12-15", "Servo"],
+       ["Gate lewat dua relay", "1,235 detik", "49", "12-15", "Servo"],
+       ["Satu kanal, 3 gate serentak", "-", "73-146 total", "36-45", "Radio"]],
+      widths=[5.0, 3.2, 3.0, 3.6, 2.6], size=9,
+      source="Perhitungan penulis; waktu frame 205,8 ms dari kalkulator Semtech (SF9, BW125, CR4/5, 24 bita ASCII)")
+para(doc,
+     "Angka mekanik 12-15 orang per menit berlaku selama antrean terpisah per gate dan jarak gate ke "
+     "gateway masih di bawah batas Tabel III.3. Bila gate terlalu jauh sehingga harus lewat relay, plafon "
+     "radio turun ke 73 tap per menit, yang masih di atas plafon mekanik, jadi palang tetap menjadi "
+     "penentu. Yang berubah hanya ketahanan: pada jalur relay, kegagalan satu hop memotong seluruh gate "
+     "di belakangnya.", before=4)
+table(doc, "III.5a", "Kebutuhan Gate untuk Beberapa Skenario Kedatangan",
+      ["Skenario", "Kedatangan", "Laju", "Gate (radio cukup)", "Gate (mekanik)"],
+      [["Konser kecil", "500 orang / 30 menit", "17 /menit", "1", "2"],
+       ["Konser sedang", "1.000 orang / 30 menit", "33 /menit", "1", "3"],
+       ["Konser besar", "3.000 orang / 30 menit", "100 /menit", "1-2", "7-9"],
+       ["Puncak sempit", "3.000 orang / 15 menit", "200 /menit", "2-3", "14-17"]],
+      widths=[3.4, 4.4, 2.4, 3.4, 3.4], num_cols={2}, size=9,
+      source="Perhitungan penulis; gate mekanik mengikuti 12-15 orang per menit")
+para(doc,
+     "Tabel III.5a memperlihatkan kesimpulan yang sering salah dipahami: untuk 3.000 orang dalam 30 menit, "
+     "radio hanya butuh 1-2 kanal, sedangkan palang butuh 7-9 gate. Jadi hambatan sebenarnya adalah palang "
+     "dan petugas, bukan LoRa. Menambah gate sampai 9 buah pada satu kanal masih muat di radio, tetapi "
+     "ketujuh gate itu berbagi 73-146 tap per menit.", before=4)
 
 # ── III.5 Regulasi ──
 sub(doc, "III.5. Kepatuhan Regulasi")
 para(doc,
      "Pita yang dipakai untuk SRD dan LPWAN di Indonesia adalah 433,05-434,79 MHz dengan EIRP maksimum "
-     "16,4 mW (12,15 dBm) menurut PM Kominfo Nomor 2 Tahun 2023. Sistem saat ini dikonfigurasi pada "
-     "433,000 MHz, yaitu di bawah batas bawah pita sah, dan daya pancar 17 dBm sebelum memperhitungkan "
-     "gain antena. Kedua hal ini perlu diperiksa dan disesuaikan sebelum dipakai di acara publik.")
+     "16,4 mW (12,15 dBm) dan lebar kanal maksimum 125 kHz, tanpa kewajiban duty cycle, menurut PM Kominfo "
+     "Nomor 2 Tahun 2023 sebagaimana diubah oleh PM Komdigi Nomor 2 Tahun 2025. Pada versi awal, sistem "
+     "dikonfigurasi pada 433,000 MHz (di bawah batas bawah pita sah) dengan daya 17 dBm. Keduanya sudah "
+     "diperbaiki: frekuensi menjadi 433,5 MHz dan daya menjadi 12 dBm, sehingga EIRP masih memenuhi batas "
+     "bila gain antena tidak melebihi 0,15 dBi. Antena 2 dBi akan melampaui batas sekitar 1,85 dB, sehingga "
+     "daya perlu diturunkan ke 10 dBm bila antena 2 dBi dipakai.")
 table(doc, "III.6", "Ketentuan Pita 433 MHz Indonesia dan Konfigurasi Sistem",
-      ["Parameter", "Ketentuan", "Sistem sekarang", "Perlu tindakan"],
-      [["Pita frekuensi", "433,05-434,79 MHz", "433,000 MHz", "Ya, geser ke 433,5 MHz"],
-       ["EIRP maksimum", "12,15 dBm", "17 dBm + gain antena", "Ya, turunkan daya"],
-       ["Duty cycle", "tidak diatur", "-", "Tidak"],
-       ["Sertifikasi perangkat", "wajib", "belum", "Ya, untuk produk jadi"]],
-      widths=[3.8, 3.8, 4.0, 4.4], size=9,
-      source="PM Kominfo 2/2023 Lampiran II; konfigurasi dari kode firmware")
+      ["Parameter", "Ketentuan", "Sistem (diperbaiki)", "Status"],
+      [["Pita frekuensi", "433,05-434,79 MHz", "433,5 MHz", "Memenuhi"],
+       ["EIRP maksimum", "12,15 dBm", "12 dBm + gain antena", "Memenuhi bila G \u2264 0,15 dBi"],
+       ["Lebar kanal", "125 kHz", "125 kHz", "Memenuhi"],
+       ["Duty cycle", "tidak diatur", "-", "Tidak berlaku"],
+       ["Sertifikasi perangkat", "wajib", "belum", "Belum, untuk produk jadi"]],
+      widths=[3.4, 3.8, 4.2, 4.6], size=9,
+      source="PM Kominfo 2/2023 Lampiran II dan PM Komdigi 2/2025; konfigurasi dari kode firmware")
 
 # ── III.6 Keamanan ──
 sub(doc, "III.6. Keamanan UID Kartu")

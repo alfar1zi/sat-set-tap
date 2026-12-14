@@ -46,11 +46,12 @@
 
 // ── Konfigurasi ───────────────────────────────────────────────
 #define GATE_ID       1
-#define LORA_FREQ     433E6
+#define LORA_FREQ     433.5E6
 #define LORA_SF       9
 #define LORA_BW       125E3
 #define LORA_CR       5
 #define LORA_SW       0x12
+#define LORA_POWER    12      // dBm: EIRP 12,15 dBm maks (PM Kominfo 2/2023 Lamp. II)
 #define MAX_HOP       3
 #define RESP_TIMEOUT  5000  // max tunggu response: 5 detik
 #define MAX_RETRY     2     // maks retry kalau timeout
@@ -320,6 +321,7 @@ void setup() {
   LoRa.setSignalBandwidth(LORA_BW);
   LoRa.setCodingRate4(LORA_CR);
   LoRa.setSyncWord(LORA_SW);
+  LoRa.setTxPower(LORA_POWER);
   LoRa.receive();
   Serial.printf("[OK] LoRa 433MHz SF%d\n", LORA_SF);
 

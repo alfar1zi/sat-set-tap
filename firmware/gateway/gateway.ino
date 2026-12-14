@@ -9,11 +9,12 @@
 #define LORA_RST   14
 #define LORA_DIO0  2
 
-#define LORA_FREQ  433E6
+#define LORA_FREQ  433.5E6
 #define LORA_SF       9
 #define LORA_BW    125E3
 #define LORA_CR    5
 #define LORA_SW    0x12
+#define LORA_POWER    12      // dBm: EIRP 12,15 dBm maks (PM Kominfo 2/2023 Lamp. II)
 
 #define DEDUP_WINDOW_MS 3000
 #define DEDUP_LIST_SIZE 20
@@ -125,6 +126,7 @@ void setup() {
   LoRa.setSignalBandwidth(LORA_BW);
   LoRa.setCodingRate4(LORA_CR);
   LoRa.setSyncWord(LORA_SW);
+  LoRa.setTxPower(LORA_POWER);
   LoRa.receive();
 
   Serial.printf("# [OK] Gateway v4 433MHz SF%d\n", LORA_SF);

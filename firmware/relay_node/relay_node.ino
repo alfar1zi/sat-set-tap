@@ -29,11 +29,12 @@
 #define LORA_DIO0  2
 
 // ── Konfigurasi — HARUS sama dengan gate_node dan gateway ────
-#define LORA_FREQ  433E6
+#define LORA_FREQ  433.5E6
 #define LORA_SF       9
 #define LORA_BW    125E3
 #define LORA_CR    5
 #define LORA_SW    0x12
+#define LORA_POWER    12      // dBm: EIRP 12,15 dBm maks (PM Kominfo 2/2023 Lamp. II)
 
 // ── Konfigurasi — UBAH SESUAI NODE ───────────────────────────
 #define RELAY_ID          1               // Ganti: Relay A=1, Relay B=2
@@ -364,6 +365,7 @@ void setup() {
   LoRa.setSignalBandwidth(LORA_BW);
   LoRa.setCodingRate4(LORA_CR);
   LoRa.setSyncWord(LORA_SW);
+  LoRa.setTxPower(LORA_POWER);
 
   Serial.printf("[OK] LoRa 433MHz SF%d SW:0x%02X\n", LORA_SF, LORA_SW);
   Serial.println("[OK] Menunggu packet dari gate...\n");
