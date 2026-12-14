@@ -464,7 +464,7 @@ para(doc,
      "Jangkauan tidak diukur secara langsung pada laporan ini, dan RSSI yang tercatat tidak dapat dipakai "
      "untuk menghitung jarak. Ada dua sebab: jarak saat RSSI -81 sampai -89 dBm dicatat tidak pernah "
      "direkam, dan pengukuran itu dilakukan pada firmware lama dengan daya 17 dBm, sedangkan firmware "
-     "sekarang memakai 12 dBm. Memakai angka itu sebagai titik kalibrasi akan menghasilkan jarak yang "
+     "sekarang memakai 10 dBm dengan antena 1/4 lambda (~2 dBi). Memakai angka itu sebagai titik kalibrasi akan menghasilkan jarak yang "
      "salah dan terlalu optimistis. Karena itu Tabel III.3 disusun dari pengukuran pihak lain yang "
      "mencatat jarak dan dayanya, bukan dari RSSI sistem ini.")
 rows = [
@@ -487,22 +487,23 @@ para(doc,
      "Tanpa angka ini, perhitungan link budget murni memberi jangkauan puluhan kilometer yang tidak "
      "pernah terjadi di lapangan.", before=4)
 para(doc,
-     "Tabel III.3b memakai model itu untuk konfigurasi sekarang: daya 12 dBm, SF9, BW125, sensitivitas "
+     "Tabel III.3b memakai model itu untuk konfigurasi sekarang: daya pancar 10 dBm dengan antena "
+     "1/4 lambda sekitar 2 dBi, sehingga EIRP 12 dBm (di bawah batas 12,15 dBm), SF9, BW125, sensitivitas "
      "-129,5 dBm, dan redaman tambahan 35,9 dB. Tiga kolom dibedakan menurut margin yang disisakan. "
      "Kolom optimal adalah jarak ketika RSSI masih -110 dBm atau lebih baik, yaitu 19,5 dB di atas "
      "sensitivitas; ini angka yang dipakai untuk perencanaan. Kolom andal menyisakan 10 dB, dan kolom "
      "batas absolut adalah titik ketika sinyal tepat menyentuh sensitivitas, yang secara praktik sudah "
      "tidak dapat diandalkan.", before=6)
 rows = [
-    ["Luar ruangan, pandangan bebas (LOS)", "1,1 km", "3,3 km", "10 km (batas horizon)", "2,0", "35,9"],
-    ["Luar ruangan, terhalang bangunan", "50 m", "104 m", "223 m", "3,0", "45,9"],
-    ["Luar ruangan, pepohonan lebat", "34 m", "71 m", "152 m", "3,0", "50,9"],
-    ["Dalam gedung, aula atau plaza", "163 m", "386 m", "960 m", "2,53", "40,9"],
-    ["Dalam gedung, banyak dinding", "34 m", "71 m", "152 m", "3,0", "50,9"],
-    ["Beda satu lantai", "98 m", "234 m", "581 m", "2,53", "46,4"],
-    ["Beda dua lantai", "60 m", "141 m", "351 m", "2,53", "51,9"],
+    ["Luar ruangan, pandangan bebas (LOS)", "1,1 km", "3,6 km", "10 km (batas horizon)", "2,0", "35,9"],
+    ["Luar ruangan, terhalang bangunan", "50 m", "108 m", "222 m", "3,0", "45,9"],
+    ["Luar ruangan, pepohonan lebat", "34 m", "74 m", "151 m", "3,0", "50,9"],
+    ["Dalam gedung, aula atau plaza", "162 m", "408 m", "956 m", "2,53", "40,9"],
+    ["Dalam gedung, banyak dinding", "34 m", "74 m", "151 m", "3,0", "50,9"],
+    ["Beda satu lantai", "98 m", "248 m", "580 m", "2,53", "46,4"],
+    ["Beda dua lantai", "60 m", "150 m", "351 m", "2,53", "51,9"],
 ]
-table(doc, "III.3b", "Perkiraan Jangkauan Sistem Sekarang (12 dBm, SF9, BW125)",
+table(doc, "III.3b", "Perkiraan Jangkauan Sistem Sekarang (10 dBm TX + 2 dBi = EIRP 12 dBm, SF9, BW125)",
       ["Kondisi", "Optimal (RSSI \u2265 -110)", "Andal (margin 10 dB)", "Batas absolut", "n", "Redaman tambahan (dB)"],
       rows, widths=[4.6, 2.8, 2.8, 2.8, 1.2, 2.8], size=8,
       source="Model penulis, dikalibrasi dari Kusuma dkk. (2024); eksponen indoor dari Lira (2026)")
@@ -570,13 +571,14 @@ para(doc,
      "16,4 mW (12,15 dBm) dan lebar kanal maksimum 125 kHz, tanpa kewajiban duty cycle, menurut PM Kominfo "
      "Nomor 2 Tahun 2023 sebagaimana diubah oleh PM Komdigi Nomor 2 Tahun 2025. Pada versi awal, sistem "
      "dikonfigurasi pada 433,000 MHz (di bawah batas bawah pita sah) dengan daya 17 dBm. Keduanya sudah "
-     "diperbaiki: frekuensi menjadi 433,5 MHz dan daya menjadi 12 dBm, sehingga EIRP masih memenuhi batas "
-     "bila gain antena tidak melebihi 0,15 dBi. Antena 2 dBi akan melampaui batas sekitar 1,85 dB, sehingga "
-     "daya perlu diturunkan ke 10 dBm bila antena 2 dBi dipakai.")
+     "diperbaiki: frekuensi menjadi 433,5 MHz dan daya pancar diturunkan dari 17 dBm ke 10 dBm. Dengan "
+     "antena 1/4 lambda sekitar 2 dBi, EIRP menjadi 12 dBm sehingga berada 0,15 dB di bawah batas. "
+     "Aturan praktisnya: setiap kenaikan gain antena harus diikuti penurunan daya pancar sebesar selisih "
+     "gain yang sama, agar EIRP tetap 12 dBm.")
 table(doc, "III.6", "Ketentuan Pita 433 MHz Indonesia dan Konfigurasi Sistem",
       ["Parameter", "Ketentuan", "Sistem (diperbaiki)", "Status"],
       [["Pita frekuensi", "433,05-434,79 MHz", "433,5 MHz", "Memenuhi"],
-       ["EIRP maksimum", "12,15 dBm", "12 dBm + gain antena", "Memenuhi bila G \u2264 0,15 dBi"],
+       ["EIRP maksimum", "12,15 dBm", "10 dBm + 2 dBi = 12 dBm", "Memenuhi (margin 0,15 dB)"],
        ["Lebar kanal", "125 kHz", "125 kHz", "Memenuhi"],
        ["Duty cycle", "tidak diatur", "-", "Tidak berlaku"],
        ["Sertifikasi perangkat", "wajib", "belum", "Belum, untuk produk jadi"]],
@@ -618,8 +620,8 @@ sub(doc, "IV.1. Kesimpulan")
 for i, t in enumerate([
     "Kapasitas sistem ditentukan radio dan servo, bukan Raspberry Pi. Pada SF9, satu gate melayani sekitar 146 tap per menit bila langsung, 73 per menit via relay, dan sekitar 12-15 orang per menit karena waktu servo.",
     "Airtime harus dihitung dari 24 byte hex, bukan 12 byte biner. Nilai SF9 yang benar adalah 205,8 ms (CRC radio dimatikan pada firmware).",
-    "Jangkauan sangat bergantung lingkungan. Untuk perencanaan, model yang dikalibrasi literatur memberi 1,1 km di luar ruangan berpandangan bebas dan 163 m di dalam aula, dengan catatan bahwa seluruh angka indoor belum diukur langsung pada sistem ini.",
-    "Pita 433 MHz di Indonesia adalah 433,05-434,79 MHz dengan EIRP 12,15 dBm. Konfigurasi sudah diperbaiki menjadi 433,5 MHz dan 12 dBm; bila antena 2 dBi dipakai, daya perlu diturunkan lagi ke 10 dBm.",
+    "Jangkauan sangat bergantung lingkungan. Untuk perencanaan, model yang dikalibrasi literatur memberi 1,1 km di luar ruangan berpandangan bebas dan 162 m di dalam aula, dengan catatan bahwa seluruh angka indoor belum diukur langsung pada sistem ini.",
+    "Pita 433 MHz di Indonesia adalah 433,05-434,79 MHz dengan EIRP 12,15 dBm. Konfigurasi sudah diperbaiki menjadi 433,5 MHz dengan daya pancar 10 dBm; dengan antena 1/4 lambda (~2 dBi) EIRP menjadi 12 dBm sehingga patuh. Bila antena diganti ke gain lebih tinggi, daya pancar harus diturunkan sebesar selisih gain agar EIRP tetap 12 dBm.",
     "Sistem layak sebagai pilot satu sampai dua gate, belum sebagai satu-satunya jalur masuk untuk acara besar.",
 ], 1):
     p = doc.add_paragraph()

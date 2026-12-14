@@ -13,7 +13,22 @@
 | LoRa SX1278  | 433MHz · SF9     | Transmisi data       |
 | PN532        | I2C · 13.56MHz   | Baca UID e-KTP       |
 | Servo SG90   | PWM · GPIO13     | Buka/tutup gate      |
-| Antena       | 433MHz · 12dBi   | Jangkauan sinyal     |
+| Antena       | 433MHz · 1/4λ (~2dBi) | Jangkauan sinyal |
+
+**Catatan antena.** Dokumen ini sebelumnya menulis "12dBi", itu keliru: antena
+12 dBi pada 433 MHz berupa Yagi/collinear sepanjang 1-7 m, sedangkan kit memakai
+whip/helical pendek. Kenali dari bentuknya:
+
+| Bentuk fisik | Gain ± | Pola |
+|---|---|---|
+| Spring/helical < 5 cm | 1-2 dBi | omni |
+| Whip lurus 16-17 cm (1/4λ) | 2,15 dBi | omni |
+| Whip 35 cm (1/2λ) | 2-3 dBi | omni |
+| Collinear fiberglass 1-3 m | 5-9 dBi | omni |
+| Yagi aluminium boom > 1 m | 9-12 dBi | direksional |
+
+Karena EIRP = daya TX + gain antena, dan batas EIRP 12,15 dBm, maka pada antena
+2 dBi daya TX harus **10 dBm** (bukan 12). Firmware memakai `LORA_POWER 10`.
 
 Wiring → [docs/wiring.md#1-gate-node](wiring.md#1-gate-node)
 

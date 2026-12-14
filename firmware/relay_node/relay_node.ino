@@ -34,7 +34,7 @@
 #define LORA_BW    125E3
 #define LORA_CR    5
 #define LORA_SW    0x12
-#define LORA_POWER    12      // dBm: EIRP 12,15 dBm maks (PM Kominfo 2/2023 Lamp. II)
+#define LORA_POWER    10      // dBm TX; +2 dBi antena = EIRP 12 dBm (maks 12,15)
 
 // ── Konfigurasi — UBAH SESUAI NODE ───────────────────────────
 #define RELAY_ID          1               // Ganti: Relay A=1, Relay B=2
