@@ -354,11 +354,12 @@ void setup() {
     nfc_ready = false;
     Serial.println("[WARN] PN532 tidak ada — gate jalan tanpa reader");
   }
-  lastHeartbeat  = millis();
-  // Inisialisasi di sini, bukan 0. Dengan 0, syarat
-  // (millis() - lastNfcHealthMs >= NFC_HEALTH_PERIOD_MS) benar terus selama
-  // NFC_HEALTH_PERIOD_MS pertama, sehingga probe PN532 berjalan setiap
-  // iterasi loop() — ribuan kali per detik, dan membanjiri serial.
+  lastHeartbeat = millis();
+  // Probe pertama dijadwalkan satu periode penuh setelah setup selesai.
+  // Catatan: dengan nilai 0 pun probe TIDAK berjalan tiap loop (syaratnya
+  // baru benar saat millis() >= 10000, dan baris di loop() langsung
+  // memperbarui timestamp). Efek perubahan ini hanya menggeser probe
+  // pertama, bukan menghilangkan banjir log.
   lastNfcHealthMs = millis();
   Serial.printf("[OK] Gate %d siap — tempelkan kartu...\n\n", GATE_ID);
 }
@@ -377,10 +378,8 @@ void loop() {
     lastNfcHealthMs = millis();
     bool alive = nfc.getFirmwareVersion();
     if (!alive) {
-      // Dicetak sekali tiap NFC_HEALTH_PERIOD_MS, bukan tiap loop. Sebelum
-      // ini lastNfcHealthMs=0 membuat syarat di atas benar terus selama
-      // 10 detik pertama, sehingga probe (dan log-nya) berjalan ribuan kali
-      // per detik.
+      // Paling banyak satu blok log per NFC_HEALTH_PERIOD_MS, karena
+      // timestamp di atas sudah diperbarui sebelum probe dijalankan.
       Serial.println("[RECOVER] PN532 tidak menjawab probe — re-init");
       Wire.begin(SDA_PIN, SCL_PIN);
       nfc.begin();
