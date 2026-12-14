@@ -46,6 +46,9 @@
 
 // ── Konfigurasi ───────────────────────────────────────────────
 #define GATE_ID       1
+// Peran gerbang: 0 = masuk (potong kuota), 1 = keluar (catat saja).
+// Gate 1 diset masuk, gate 2 diset keluar untuk acara ini.
+#define GATE_IS_EXIT  0
 #define LORA_FREQ     433.5E6
 #define LORA_SF       9
 #define LORA_BW       125E3
@@ -63,6 +66,7 @@
 #define CMD_LOCKDOWN  0x05  // RPi: kunci gate
 #define CMD_UNLOCK    0x06  // RPi: buka kunci
 #define CMD_HEARTBEAT 0x07  // Gate -> RPi: heartbeat
+#define CMD_EXIT_REQ  0x08  // Gate -> RPi: kartu keluar
 
 #define HEARTBEAT_INTERVAL 30000  // 30 detik
 // Samakan dengan TAILGATING_WINDOW_SEC di anomaly.py:28 (30 detik).
@@ -161,7 +165,7 @@ String buildHeartbeatPacket() {
 
 String buildTapPacket(uint8_t *uid, uint8_t uidLen) {
   uint8_t pkt[12] = {0};
-  pkt[0] = CMD_TAP_REQ;
+  pkt[0] = GATE_IS_EXIT ? CMD_EXIT_REQ : CMD_TAP_REQ;
   pkt[1] = GATE_ID;
   for (uint8_t i = 0; i < 4; i++)
     pkt[2+i] = (i < uidLen) ? uid[i] : 0x00;
@@ -324,7 +328,8 @@ void setup() {
   LoRa.setSyncWord(LORA_SW);
   LoRa.setTxPower(LORA_POWER);
   LoRa.receive();
-  Serial.printf("[OK] LoRa 433MHz SF%d\n", LORA_SF);
+  Serial.printf("[OK] LoRa %.1f MHz SF%d BW%dk pwr%ddBm\n",
+                LORA_FREQ/1e6, LORA_SF, (int)(LORA_BW/1000), LORA_POWER);
 
   Wire.begin(SDA_PIN, SCL_PIN);   // eksplisit: jangan bergantung default pin
   nfc.begin();

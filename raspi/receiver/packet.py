@@ -29,6 +29,7 @@ class Command(IntEnum):
     LOCKDOWN     = 0x05  # RPi -> Gate: kunci, tolak semua tap
     UNLOCK       = 0x06  # RPi -> Gate: buka kunci
     HEARTBEAT    = 0x07  # Gate -> RPi: heartbeat tiap 30 detik
+    EXIT_REQUEST = 0x08  # Gate -> RPi: kartu keluar (tidak memotong kuota masuk)
 
 COMMAND_LABELS = {
     Command.TAP_REQUEST:   "TAP_REQ",
@@ -37,6 +38,7 @@ COMMAND_LABELS = {
     Command.PING:          "PING",
     Command.LOCKDOWN:     "LOCKDOWN",
     Command.UNLOCK:       "UNLOCK",
+    Command.EXIT_REQUEST: "EXIT_REQ",
     Command.HEARTBEAT:    "HEARTBEAT",
 }
 

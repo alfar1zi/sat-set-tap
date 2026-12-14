@@ -83,6 +83,51 @@ class GateRedis:
         self.r.set(dedup_key, result["status"], ex=30)
         return result
 
+    def store_exit(self, packet, rssi: int = 0) -> dict:
+        """
+        Proses EXIT_REQUEST dari gate keluar.
+
+        Keluar TIDAK memotong kuota masuk: kuota hanya dipakai saat masuk.
+        Gate keluar selalu dibuka supaya tidak ada orang yang terjebak di
+        dalam, tetapi kejadiannya dicatat untuk statistik. Kartu asing tetap
+        dibuka (mengunci orang di dalam lebih berbahaya daripada membiarkan
+        kartu tak dikenal keluar) dan ditandai exit_unknown.
+
+        Retry didedupe dengan kunci yang sama seperti tap masuk supaya satu
+        tap fisik tercatat sekali.
+        """
+        dedup_key = f"gate:dedup:exit:{packet.gate_id}:{packet.ktp_uid}:{packet.timestamp}"
+        seen = self.r.get(dedup_key)
+        if seen is not None:
+            original = seen.decode() if isinstance(seen, bytes) else seen
+            return {
+                "status":          "duplicate",
+                "original_status": original,
+                "ktp_uid":         packet.ktp_uid,
+                "gate_id":         packet.gate_id,
+                "message":         f"Packet retry — sudah dicatat ({original})",
+            }
+
+        from datetime import datetime
+        now     = datetime.now()
+        now_iso = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
+        uid     = packet.ktp_uid
+        reg_key = f"gate:registered:{uid}"
+
+        if self.r.exists(reg_key):
+            self.r.hset(reg_key, "last_exit", now_iso)
+            self.r.incr("gate:counter:total_exit")
+            self._log_event(packet, "exit", now_iso, rssi=rssi)
+            status, message = "exit", "Keluar dicatat"
+        else:
+            self._log_event(packet, "exit_unknown", now_iso, rssi=rssi)
+            status, message = "exit_unknown", "Kartu tidak terdaftar — tetap dibuka"
+
+        self._update_stats(packet.gate_id, now_iso)
+        self.r.set(dedup_key, status, ex=30)
+        return {"status": status, "ktp_uid": uid,
+                "gate_id": packet.gate_id, "message": message}
+
     def log_locked_tap(self, packet, rssi: int = 0) -> None:
         """
         Catat tap yang ditolak karena gate sedang lockdown.
@@ -117,7 +162,7 @@ class GateRedis:
             }
 
         token_left = int(reg_data.get("token_left", 0))
-        token_max  = int(reg_data.get("token_max",  3))
+        token_max  = int(reg_data.get("token_max",  1))
 
         if token_left <= 0:
             # Token habis

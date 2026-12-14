@@ -129,7 +129,8 @@ void setup() {
   LoRa.setTxPower(LORA_POWER);
   LoRa.receive();
 
-  Serial.printf("# [OK] Gateway v4 433MHz SF%d\n", LORA_SF);
+  Serial.printf("# [OK] Gateway v4 %.1f MHz SF%d BW%dk pwr%ddBm\n",
+                LORA_FREQ/1e6, LORA_SF, (int)(LORA_BW/1000), LORA_POWER);
 }
 
 
@@ -175,8 +176,10 @@ void loop() {
     return;
   }
 
-  // Hanya proses TAP_REQUEST dan HEARTBEAT
-  if (pkt[0] != 0x01 && pkt[0] != 0x07) {
+  // Hanya proses TAP_REQUEST (0x01), HEARTBEAT (0x07), dan EXIT_REQUEST (0x08).
+  // EXIT_REQUEST dari gate keluar harus diteruskan ke RPi; tanpa izin di
+  // sini paketnya dibuang diam-diam dan gate keluar tidak pernah dapat balasan.
+  if (pkt[0] != 0x01 && pkt[0] != 0x07 && pkt[0] != 0x08) {
     Serial.printf("# [DROP] cmd 0x%02X tidak diproses\n", pkt[0]);
     return;
   }

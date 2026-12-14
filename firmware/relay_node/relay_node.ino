@@ -57,6 +57,7 @@
 #define CMD_RESP_OK   0x02
 #define CMD_RESP_DENY 0x03
 #define CMD_HEARTBEAT 0x07
+#define CMD_EXIT_REQ  0x08  // gate keluar
 #define MAX_HOP       3      // harus sama dengan gate_node.ino dan packet.py
 
 // ── Seen list — simpan UID yang sudah di-forward ──────────────
@@ -293,14 +294,14 @@ void handlePacket() {
   // TAP_REQUEST dan HEARTBEAT dua-duanya didedup. Tanpa ini satu heartbeat
   // hop 3 diteruskan berantai oleh tiap relay dan memicu TX sia-sia.
   uint32_t seenKey = uid32 ^ ((uint32_t)gateId << 24);
-  if ((cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT) && isInSeenList(seenKey)) {
+  if ((cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT || cmd == CMD_EXIT_REQ) && isInSeenList(seenKey)) {
     Serial.printf("[SKIP] gate:%d UID:%08X cmd:0x%02X sudah di-forward\n",
                   gateId, uid32, cmd);
     return;
   }
 
   // ── Queue forward (non-blocking) ─────────────────────────
-  if (cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT) addToSeenList(seenKey);
+  if (cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT || cmd == CMD_EXIT_REQ) addToSeenList(seenKey);
   String forwardPkt = decrementHopAndRebuild(pkt);
 
   // Relay 1 memancar lebih dulu (slot 1). Relay 2 menunggu satu slot
@@ -333,8 +334,8 @@ void handlePacket() {
   pendingCancel = false;
   pendingKey    = ((uint32_t)gateId << 24) ^ uid32;
 
-  // Catat UID+gate untuk response listening (hanya TAP_REQ)
-  if (cmd == CMD_TAP_REQ) {
+  // Catat UID+gate untuk response listening (TAP_REQ dan EXIT_REQ)
+  if (cmd == CMD_TAP_REQ || cmd == CMD_EXIT_REQ) {
     // Reset listen state dulu kalau sedang aktif
     if (respListening) {
       Serial.printf("[LISTEN-CANCEL] Listen sebelumnya dibatalkan\n");
@@ -367,7 +368,8 @@ void setup() {
   LoRa.setSyncWord(LORA_SW);
   LoRa.setTxPower(LORA_POWER);
 
-  Serial.printf("[OK] LoRa 433MHz SF%d SW:0x%02X\n", LORA_SF, LORA_SW);
+  Serial.printf("[OK] LoRa %.1f MHz SF%d BW%dk pwr%ddBm SW:0x%02X\n",
+                LORA_FREQ/1e6, LORA_SF, (int)(LORA_BW/1000), LORA_POWER, LORA_SW);
   Serial.println("[OK] Menunggu packet dari gate...\n");
 
   lastFlush = millis();

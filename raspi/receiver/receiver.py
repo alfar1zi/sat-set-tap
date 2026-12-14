@@ -142,6 +142,22 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
                 _send_lockdown_cmd(packet.gate_id, lock=True)
         return
 
+    # ── Gate keluar ──────────────────────────────────────────
+    # Keluar tidak memotong kuota dan selalu dibuka, jadi tidak lewat
+    # jalur token. Tetap dicatat supaya dashboard bisa menampilkan
+    # berapa orang sudah keluar dan mendeteksi kartu asing.
+    if packet.command == Command.EXIT_REQUEST:
+        hasil = db.store_exit(packet, rssi=rssi)
+        latency_ms = int((time.time() - received_at) * 1000)
+        db.store_latency(packet.gate_id, latency_ms)
+        log.info(
+            f"↩ KELUAR | Gate {packet.gate_id:>3} "
+            f"| UID: {packet.ktp_uid} | {hasil.get('message','')} "
+            f"| RSSI: {rssi}"
+        )
+        send_response(Command.RESPONSE_OK, packet.gate_id, packet.ktp_uid)
+        return
+
     if packet.command != Command.TAP_REQUEST:
         return
 

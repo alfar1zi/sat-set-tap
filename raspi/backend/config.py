@@ -19,4 +19,4 @@ REDIS_PASS     = os.getenv("REDIS_PASS", "")
 
 SERIAL_PORT    = os.getenv("SERIAL_PORT", "/dev/ttyUSB0")
 DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "8080"))
-TOKEN_DEFAULT  = int(os.getenv("TOKEN_DEFAULT", "3"))
+TOKEN_DEFAULT  = int(os.getenv("TOKEN_DEFAULT", "1"))
