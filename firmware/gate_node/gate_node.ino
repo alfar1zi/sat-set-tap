@@ -354,7 +354,12 @@ void setup() {
     nfc_ready = false;
     Serial.println("[WARN] PN532 tidak ada — gate jalan tanpa reader");
   }
-  lastHeartbeat = millis();
+  lastHeartbeat  = millis();
+  // Inisialisasi di sini, bukan 0. Dengan 0, syarat
+  // (millis() - lastNfcHealthMs >= NFC_HEALTH_PERIOD_MS) benar terus selama
+  // NFC_HEALTH_PERIOD_MS pertama, sehingga probe PN532 berjalan setiap
+  // iterasi loop() — ribuan kali per detik, dan membanjiri serial.
+  lastNfcHealthMs = millis();
   Serial.printf("[OK] Gate %d siap — tempelkan kartu...\n\n", GATE_ID);
 }
 
@@ -372,12 +377,17 @@ void loop() {
     lastNfcHealthMs = millis();
     bool alive = nfc.getFirmwareVersion();
     if (!alive) {
+      // Dicetak sekali tiap NFC_HEALTH_PERIOD_MS, bukan tiap loop. Sebelum
+      // ini lastNfcHealthMs=0 membuat syarat di atas benar terus selama
+      // 10 detik pertama, sehingga probe (dan log-nya) berjalan ribuan kali
+      // per detik.
       Serial.println("[RECOVER] PN532 tidak menjawab probe — re-init");
       Wire.begin(SDA_PIN, SCL_PIN);
       nfc.begin();
       alive = nfc.getFirmwareVersion();
       if (alive) {
         nfc.SAMConfig();
+        Serial.println("[RECOVER] PN532 pulih setelah re-init");
       } else {
         Serial.println("[ERROR] PN532 tetap tidak menjawab");
       }
