@@ -59,6 +59,8 @@
 // memancar. 800 ms > satu airtime (206 ms), jadi ia sempat mendengar
 // primer, tapi masih jauh di bawah RESP_TIMEOUT gate (5000 ms).
 #define STANDBY_SLOT_MS   800
+// Catatan: batas serial 115200 8N1 = 11.520 byte/s (~90 KB per 8 detik).
+// Angka itu yang membatasi berapa banyak log yang boleh dicetak per slot.
 // Primer dianggap mati kalau senyap selama ini. Harus lebih pendek dari
 // jeda antar-paket gate (~4 s pada 15 tap/menit) supaya takeover terdeteksi
 // pada paket berikutnya, tapi lebih panjang dari satu ronde relay (~700 ms).
@@ -221,8 +223,9 @@ void flushPending() {
   // mati (senyap > PRIMARY_SILENCE_MS), kita ambil alih.
   if (RELAY_ID > 1 && primaryEverHeard &&
       (millis() - lastPrimaryHeard < PRIMARY_SILENCE_MS)) {
-    // Dicetak sekali tiap 50 slot yang dibuang. Mencetak tiap slot membuat
-    // serial membanjir 3 MB dalam 8 detik dan memperlambat loop.
+    // Dicetak sekali tiap 50 slot yang dibuang. Serial.begin(115200) 8N1
+    // hanya sanggup 11.520 byte/s, jadi mencetak tiap slot membuat keluaran
+    // jenuh dan Serial.print memblokir loop sampai buffer UART kosong.
     if (++standbyDrops % 50 == 1) {
       Serial.printf("[STANDBY] Primer aktif %lums lalu — %lu slot dibuang (relay %d)\n",
                     millis() - lastPrimaryHeard, standbyDrops, RELAY_ID);
