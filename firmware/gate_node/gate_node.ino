@@ -93,12 +93,10 @@ uint8_t       lastUid[4]    = {0};
 bool          cardPresent   = false; // kartu terakhir masih menempel?
 unsigned long lastUidMs     = 0;
 uint8_t       missCount     = 0;
-uint16_t      nfcFailCount  = 0;   // baca gagal berturut-turut
-bool          nfc_ready     = true;  // reader menjawab?
-unsigned long lastNfcRecoverMs = 0;  // waktu percobaan pemulihan terakhir
-#define NFC_FAIL_LIMIT 20            // 20 x gagal baca = reader dianggap bisu
-#define NFC_RETRY_PERIOD_MS 5000     // paling sering sekali per 5 detik
-#define NFC_ABSENT_DELAY_MS 200      // jeda saat reader absen (cegah loop rapat)
+bool          nfc_ready     = true;   // hasil probe kesehatan terakhir
+unsigned long lastNfcHealthMs = 0;    // waktu probe kesehatan terakhir
+#define NFC_HEALTH_PERIOD_MS 10000    // probe firmware tiap 10 detik
+#define NFC_ABSENT_DELAY_MS 200       // jeda saat reader absen (cegah loop rapat)
 
 // Lockdown lokal berkedaluwarsa: server mengirim TTL, tapi jalur balik LoRa
 // lossy. Kalau UNLOCK hilang, gate tidak boleh tertutup selamanya.
@@ -330,11 +328,14 @@ void setup() {
 
   Wire.begin(SDA_PIN, SCL_PIN);   // eksplisit: jangan bergantung default pin
   nfc.begin();
+  // PN532 butuh sekitar 5 detik setelah power-on sebelum menjawab I2C.
+  // Jendela pemanasan harus lebih panjang dari itu, kalau tidak gate akan
+  // menyerah persis sebelum chip-nya siap (pernah terjadi: 10 x 500 ms).
   bool nfcBootOk = false;
-  for (uint8_t attempt = 1; attempt <= 10; attempt++) {
+  for (uint8_t attempt = 1; attempt <= 15; attempt++) {
     if (nfc.getFirmwareVersion()) { nfcBootOk = true; break; }
-    Serial.printf("[ERROR] PN532 gagal (percobaan %d/10) — cek DIP SW1=ON SW2=OFF\n", attempt);
-    delay(500);
+    Serial.printf("[ERROR] PN532 gagal (percobaan %d/15) — cek DIP SW1=ON SW2=OFF\n", attempt);
+    delay(1000);
     nfc.begin();
   }
   if (nfcBootOk) {
@@ -355,6 +356,31 @@ void setup() {
 void loop() {
   // Servo ditutup di sini, bukan dengan delay() — supaya LoRa tetap dibaca
   serviceServo();
+
+  // ── Probe kesehatan reader (terpisah dari deteksi kartu) ──
+  // getFirmwareVersion() hanya lewat I2C, jadi ini benar-benar menandakan
+  // reader hidup atau mati. Deteksi kartu TIDAK dipakai untuk menilai
+  // kesehatan: readPassiveTargetID() mengembalikan false juga saat medan RF
+  // kosong (tidak ada kartu), sehingga reader sehat pun akan tampak "bisu".
+  if (millis() - lastNfcHealthMs >= NFC_HEALTH_PERIOD_MS) {
+    lastNfcHealthMs = millis();
+    bool alive = nfc.getFirmwareVersion();
+    if (!alive) {
+      Serial.println("[RECOVER] PN532 tidak menjawab probe — re-init");
+      Wire.begin(SDA_PIN, SCL_PIN);
+      nfc.begin();
+      alive = nfc.getFirmwareVersion();
+      if (alive) {
+        nfc.SAMConfig();
+      } else {
+        Serial.println("[ERROR] PN532 tetap tidak menjawab");
+      }
+    } else if (!nfc_ready) {
+      nfc.SAMConfig();
+      Serial.println("[RECOVER] PN532 pulih");
+    }
+    nfc_ready = alive;
+  }
 
   // ── Heartbeat tiap 30 detik ──────────────────────────────
   if (millis() - lastHeartbeat >= HEARTBEAT_INTERVAL) {
@@ -409,43 +435,19 @@ void loop() {
   uint8_t uid[7] = {0};
   uint8_t uidLen = 0;
   if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &uidLen, NFC_READ_TIMEOUT_MS)) {
-    // Kartu tidak terlihat: hitung sampai benar-benar dicabut
+    // "Tidak ada kartu" BUKAN kerusakan reader. Library mengembalikan false
+    // juga saat medan RF kosong (Adafruit_PN532.cpp sendCommandCheckAck
+    // timeout), yang merupakan kondisi normal. Jadi hasil ini hanya dipakai
+    // untuk mendeteksi kartu yang diangkat — bukan untuk menilai kesehatan
+    // reader. Kesehatan reader diuji lewat probe firmware di bawah.
     if (++missCount >= MISS_RESET) { cardPresent = false; missCount = 0; }
-
-    // PN532 bisa mati setelah boot (kabel I2C longgar / brownout servo).
-    // Tanpa deteksi ini gate tetap mengirim heartbeat sehingga dashboard
-    // menampilkan "online" padahal reader bisu.
-    //
-    // Saat chip absen, readPassiveTargetID gagal seketika (tidak menunggu
-    // timeout), sehingga loop berputar sangat cepat. Jeda di bawah mencegah
-    // serial kebanjiran dan CPU terbakar ketika reader benar-benar lepas.
+    // Reader benar-benar absen gagal seketika (tanpa menunggu timeout),
+    // sehingga loop berputar rapat; jeda ini mencegah serial kebanjiran.
     if (!nfc_ready) delay(NFC_ABSENT_DELAY_MS);
-
-    if (nfcFailCount < NFC_FAIL_LIMIT) nfcFailCount++;
-
-    // Percobaan pemulihan dibatasi waktu agar tidak dijalankan tiap loop
-    // ketika reader mati lama (Wire.begin + begin() mahal).
-    if (nfcFailCount >= NFC_FAIL_LIMIT &&
-        millis() - lastNfcRecoverMs >= NFC_RETRY_PERIOD_MS) {
-      lastNfcRecoverMs = millis();
-      nfcFailCount = 0;
-      Serial.println("[RECOVER] PN532 bisu — re-init");
-      Wire.begin(SDA_PIN, SCL_PIN);
-      nfc.begin();
-      if (nfc.getFirmwareVersion()) {
-        nfc.SAMConfig();
-        nfc_ready = true;
-        Serial.println("[RECOVER] PN532 pulih");
-      } else {
-        nfc_ready = false;
-        Serial.println("[ERROR] PN532 tetap tidak menjawab");
-      }
-    }
     return;
   }
   missCount = 0;
-  nfcFailCount = 0;
-  nfc_ready    = true;
+  nfc_ready = true;
 
   // ── Penjaga 1: kartu masih menempel = bukan tap baru ─────
   // Tanpa ini, kartu yang ditinggal di reader mengirim TAP terus-menerus.
