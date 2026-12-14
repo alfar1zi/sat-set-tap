@@ -344,8 +344,7 @@ void setup() {
     delay(1000);
     nfc.begin();
   }
-  if (nfcBootOk) {
-    nfc.SAMConfig();
+  if (nfcBootOk) {    nfc.SAMConfig();
     nfc_ready = true;
   } else {
     // Jangan restart. Gate tetap mengirim heartbeat dengan penanda reader
@@ -368,6 +367,7 @@ void setup() {
 void loop() {
   // Servo ditutup di sini, bukan dengan delay() — supaya LoRa tetap dibaca
   serviceServo();
+
 
   // ── Probe kesehatan reader (terpisah dari deteksi kartu) ──
   // getFirmwareVersion() hanya lewat I2C, jadi ini benar-benar menandakan

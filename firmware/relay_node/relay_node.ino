@@ -243,12 +243,24 @@ void flushPending() {
 
   Serial.printf("[FWD] %s\n", pendingPkt[s].c_str());
 
-  // Setelah forward TAP_REQ, mulai listen RESP dari gateway
-  if (listenGate > 0 && !respListening) {
-    respListening = true;
-    listenStart   = millis();
-    Serial.printf("[LISTEN] Menunggu RESP dari gateway (UID:%08X Gate:%d) max %dms\n",
-                  listenUid, listenGate, RESP_LISTEN_MS);
+  // Ikat konteks listen ke packet yang BARU SAJA dipancarkan dari slot
+  // ini (bukan frame terakhir yang di-enqueue): parse packet keluarnya.
+  {
+    uint8_t out[12];
+    if (pendingPkt[s].length() == 24 && hexToBytes(pendingPkt[s], out, 12) &&
+        (out[0] == CMD_TAP_REQ || out[0] == CMD_EXIT_REQ)) {
+      if (respListening) {
+        Serial.println("[LISTEN-CANCEL] Listen sebelumnya dibatalkan");
+        respListening = false;
+      }
+      listenGate = out[1];
+      listenUid  = ((uint32_t)out[2] << 24) | ((uint32_t)out[3] << 16) |
+                   ((uint32_t)out[4] << 8) | out[5];
+      respListening = true;
+      listenStart   = millis();
+      Serial.printf("[LISTEN] Menunggu RESP dari gateway (UID:%08X Gate:%d) max %dms\n",
+                    listenUid, listenGate, RESP_LISTEN_MS);
+    }
   }
 
   hasPending[s] = false;
@@ -402,18 +414,11 @@ void handlePacket() {
   pendingKeyArr[slot]    = ((uint32_t)gateId << 24) ^ uid32;
   qCount++;
 
-  // Catat UID+gate untuk response listening (TAP_REQ dan EXIT_REQ)
-  if (cmd == CMD_TAP_REQ || cmd == CMD_EXIT_REQ) {
-    // Reset listen state dulu kalau sedang aktif
-    if (respListening) {
-      Serial.printf("[LISTEN-CANCEL] Listen sebelumnya dibatalkan\n");
-      respListening = false;
-    }
-    listenUid   = uid32;
-    listenGate  = gateId;
-  } else {
-    listenGate = 0;   // Bukan TAP_REQ — tidak perlu listen
-  }
+  // Konteks listen TIDAK diikat di sini. Mengikatnya saat enqueue membuat
+  // frame lain yang masuk sesudahnya (mis. RESP balasan yang tiba sebelum
+  // slot TAP ini flush) menimpa listenGate/listenUid, sehingga listen tidak
+  // pernah mulai. Pengikatan dilakukan di flushPending, dari packet yang
+  // benar-benar dipancarkan dari slot.
 
   Serial.printf("[QUEUE] Gate:%d UID:%08X cmd:0x%02X hop:%d delay:%lums rssi:%d dBm\n",
                 gateId, uid32, cmd, hopCount, delayMs, rssi);
