@@ -52,6 +52,9 @@ def get_stats(entered: int | None = None) -> dict:
     """
     total_reg   = r.scard("gate:registered:all") or 0
     total_entry = int(r.get("gate:counter:total_entry") or 0)
+    # Keluar dihitung terpisah: gate keluar tidak memotong kuota, jadi
+    # angkanya tidak boleh dicampur dengan total_entry.
+    total_exit  = int(r.get("gate:counter:total_exit") or 0)
     gate_stats  = {}
     now         = datetime.now()
     # Heartbeat gate tiap 30 detik (terukur 30,0-30,3 s). Timeout harus
@@ -97,6 +100,7 @@ def get_stats(entered: int | None = None) -> dict:
         # terhitung 3x (300%) saat token_max > 1. Angka unik yang benar
         # dihitung dari last_entry per peserta, lihat get_quota().
         "total_unique_entries": entered if entered is not None else _count_entered(),
+        "total_exit":           total_exit,
         "total_tap":            sum(g["total_tap"] for g in gate_stats.values()),
         "gates":                gate_stats,
         "online_gates":         online_count,
