@@ -16,6 +16,28 @@ logging.basicConfig(
 )
 log = logging.getLogger("receiver")
 
+
+def _parse_gate_roles(spec: str) -> dict:
+    """Ubah "1:entry,2:exit" jadi {1: "entry", 2: "exit"}."""
+    roles = {}
+    for item in spec.split(","):
+        item = item.strip()
+        if ":" not in item:
+            continue
+        gid, role = item.split(":", 1)
+        try:
+            roles[int(gid)] = role.strip().lower()
+        except ValueError:
+            continue
+    return roles
+
+
+# Arah diikat ke ID gate. Gate masuk hanya boleh TAP_REQUEST; gate keluar
+# hanya EXIT_REQUEST. Tanpa ini, EXIT_REQUEST dari gate mana pun dibalas OK
+# dan TAP_REQUEST dari gate keluar bisa ikut memotong kuota — arah tidak
+# terkontrol. Gate yang tidak terdaftar di sini tidak dibatasi.
+GATE_ROLE = _parse_gate_roles(os.getenv("GATE_ROLE", "1:entry,2:exit"))
+
 STATUS_ICON = {
     "allowed":             "✓ MASUK   ",
     "denied_unregistered": "✗ TDK DFTR",
@@ -140,6 +162,31 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
             elif policy_locked and not gate_thinks_locked:
                 log.warning(f"🔒 REKONSILIASI | Gate {packet.gate_id} seharusnya terkunci — kirim LOCKDOWN")
                 _send_lockdown_cmd(packet.gate_id, lock=True)
+        return
+
+    # ── Arah diikat ke ID gate ───────────────────────────────
+    # Gate masuk hanya boleh TAP_REQUEST, gate keluar hanya EXIT_REQUEST.
+    # Paket yang salah arah ditolak: gate tidak dibuka dan kuota tidak
+    # berubah, supaya salah pasang firmware tidak diam-diam menambah
+    # hitungan masuk lewat gerbang keluar.
+    role = GATE_ROLE.get(packet.gate_id)
+
+    if packet.command == Command.EXIT_REQUEST and role == "entry":
+        log.warning(
+            f"ARAH SALAH | Gate {packet.gate_id} adalah gate MASUK "
+            f"tetapi mengirim EXIT_REQUEST | UID: {packet.ktp_uid}"
+        )
+        db.log_wrong_direction(packet, rssi=rssi)
+        send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid)
+        return
+
+    if packet.command == Command.TAP_REQUEST and role == "exit":
+        log.warning(
+            f"ARAH SALAH | Gate {packet.gate_id} adalah gate KELUAR "
+            f"tetapi mengirim TAP_REQUEST | UID: {packet.ktp_uid}"
+        )
+        db.log_wrong_direction(packet, rssi=rssi)
+        send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid)
         return
 
     # ── Gate keluar ──────────────────────────────────────────

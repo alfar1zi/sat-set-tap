@@ -140,6 +140,19 @@ class GateRedis:
         self._log_event(packet, "denied_locked", ts, rssi=rssi)
         self._update_stats(packet.gate_id, ts)
 
+    def log_wrong_direction(self, packet, rssi: int = 0) -> None:
+        """
+        Catat paket yang arahnya tidak sesuai peran gate — misalnya
+        TAP_REQUEST datang dari gate keluar, atau EXIT_REQUEST dari gate
+        masuk. Ditolak tanpa membuka gate dan tanpa mengubah kuota, tapi
+        tetap masuk log supaya salah pasang firmware terlihat di dashboard.
+        """
+        from datetime import datetime
+        now = datetime.now()
+        ts  = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
+        self._log_event(packet, "denied_wrong_direction", ts, rssi=rssi)
+        self._update_stats(packet.gate_id, ts)
+
     def _apply_tap(self, packet, rssi: int = 0) -> dict:
         from datetime import datetime
         now     = datetime.now()
