@@ -306,7 +306,8 @@ void checkLoRaResponse() {
 void setup() {
   Serial.begin(115200);
   delay(500);
-  Serial.println("\n=== Gate Node v4 ===");
+  Serial.printf("\n=== Gate Node v4 (GATE_ID %d, %s) ===\n",
+                GATE_ID, GATE_IS_EXIT ? "GERBANG KELUAR" : "GERBANG MASUK");
 
   pinMode(LED_GREEN, OUTPUT);
   pinMode(LED_RED,   OUTPUT);

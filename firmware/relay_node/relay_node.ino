@@ -38,6 +38,9 @@
 
 // ── Konfigurasi — UBAH SESUAI NODE ───────────────────────────
 #define RELAY_ID          1               // Ganti: Relay A=1, Relay B=2
+// Label yang dicetak di banner. Tanpa ini Relay A dan Gate Node sama-sama
+// "Node v4" di serial, dan saat colok-cabut di hub mudah tertukar.
+#define RELAY_LABEL       (RELAY_ID == 1 ? "RELAY-A (primer)" : "RELAY-B (standby)")
 #define FLUSH_INTERVAL_MS (10 * 60000UL) // 10 menit dalam ms
 #define SEEN_LIST_SIZE    50              // max UID di seen list
 // Satu paket LoRa 24 hex (SF9/BW125/CR4-5) butuh ~206 ms udara. Jeda antar
@@ -45,11 +48,21 @@
 // (~176 ms tumpang tindih) dan gateway gagal decode keduanya.
 #define TX_SLOT_MS        260            // satu slot udara penuh
 #define TX_DELAY_MS       (TX_SLOT_MS)    // jeda dasar sebelum forward
-// Failover: relay ID 2 tidak langsung memancar. Ia menunggu satu slot
-// tambahan, lalu hanya memancar kalau relay ID 1 TIDAK terdengar
-// meneruskan paket yang sama. Jadi saat A sehat kanal hanya terpakai
-// sekali, dan saat A mati B mengambil alih.
+// Radio LoRa itu simplex: relay TIDAK bisa mendengar saat ia memancar.
+// Karena itu "batalkan kalau mendengar relay lain" tidak pernah bekerja
+// saat ramai — ia selalu sibuk TX. Desain yang benar: relay ID 1 adalah
+// PRIMER, ID > 1 adalah STANDBY yang hanya memancar kalau primer sudah
+// senyap selama PRIMARY_SILENCE_MS. Saat primer sehat kanal terpakai
+// sekali; saat primer mati standby mengambil alih setelah jeda itu.
 #define FAILOVER_WAIT_MS  (TX_SLOT_MS)
+// Standby memakai slot lebih panjang supaya punya jendela dengar sebelum
+// memancar. 800 ms > satu airtime (206 ms), jadi ia sempat mendengar
+// primer, tapi masih jauh di bawah RESP_TIMEOUT gate (5000 ms).
+#define STANDBY_SLOT_MS   800
+// Primer dianggap mati kalau senyap selama ini. Harus lebih pendek dari
+// jeda antar-paket gate (~4 s pada 15 tap/menit) supaya takeover terdeteksi
+// pada paket berikutnya, tapi lebih panjang dari satu ronde relay (~700 ms).
+#define PRIMARY_SILENCE_MS 1500
 #define RESP_LISTEN_MS    800            // waktu listen RESP setelah forward TAP_REQ
 
 // ── Command codes ────────────────────────────────────────────
@@ -85,6 +98,13 @@ int  qCount = 0;  // jumlah slot terisi
 // relay cadangan tidak bisa membatalkan paket yang lebih tua.
 uint32_t pendingKeyArr[QUEUE_SLOTS]    = {0, 0};      // (gate<<24) ^ uid32
 bool     pendingCancelArr[QUEUE_SLOTS] = {false, false};
+
+// Kapan terakhir kali kita mendengar relay PRIMER memancarkan sesuatu.
+// Relay standby memakai ini untuk memutuskan apakah primer masih hidup.
+unsigned long lastPrimaryHeard = 0;
+bool          primaryEverHeard = false;
+// Penghitung slot standby yang dibuang, dipakai untuk meredam log.
+unsigned long standbyDrops = 0;
 
 // ── Response listening state ─────────────────────────────────
 bool respListening = false;
@@ -194,6 +214,26 @@ void flushPending() {
     qHead = (qHead + 1) % QUEUE_SLOTS; qCount--;
     return;
   }
+
+  // ── Gerbang standby (keputusan di sini, bukan saat terima) ──
+  // Kalau primer terdengar dalam PRIMARY_SILENCE_MS terakhir, paket ini
+  // sudah diurus primer — slot kita dibuang TANPA memancar. Kalau primer
+  // mati (senyap > PRIMARY_SILENCE_MS), kita ambil alih.
+  if (RELAY_ID > 1 && primaryEverHeard &&
+      (millis() - lastPrimaryHeard < PRIMARY_SILENCE_MS)) {
+    // Dicetak sekali tiap 50 slot yang dibuang. Mencetak tiap slot membuat
+    // serial membanjir 3 MB dalam 8 detik dan memperlambat loop.
+    if (++standbyDrops % 50 == 1) {
+      Serial.printf("[STANDBY] Primer aktif %lums lalu — %lu slot dibuang (relay %d)\n",
+                    millis() - lastPrimaryHeard, standbyDrops, RELAY_ID);
+    }
+    hasPending[s]    = false;
+    pendingPkt[s]    = "";
+    pendingKeyArr[s] = 0;
+    qHead = (qHead + 1) % QUEUE_SLOTS; qCount--;
+    return;
+  }
+
   if (millis() < forwardAt[s]) return;
 
   txLoRa(pendingPkt[s]);
@@ -251,6 +291,14 @@ void handlePacket() {
   uint32_t uid32   = uidToUint32(&pkt[2]);
   uint8_t cmd      = pkt[0];
 
+  // Paket yang kita dengar dengan hop LEBIH RENDAH dari MAX_HOP berarti
+  // sudah pernah dilewatkan relay lain — itu bukti relay primer masih hidup.
+  // Dipakai relay standby untuk memutuskan perlu mengambil alih atau tidak.
+  if (hopCount < MAX_HOP) {
+    lastPrimaryHeard = millis();
+    primaryEverHeard = true;
+  }
+
   // ── RESPONSE LISTENING MODE ──────────────────────────────
   // Jika sedang menunggu RESP dari gateway untuk UID+gate tertentu,
   // forward segera tanpa queue/delay
@@ -273,9 +321,11 @@ void handlePacket() {
   }
 
   // ── Deteksi relay lain sudah meneruskan paket ini ────────
-  // Relay lain memancar dengan hop yang sudah dikurangi, jadi paket yang
-  // kita dengar dengan hop+1 dari yang kita pegang adalah salinan relay itu.
-  if (qCount > 0 && RELAY_ID > 1) {
+  // Kalau kita mendengar salinan paket ini (hop sudah berkurang), relay
+  // primer jelas masih hidup dan sudah mengerjakannya — slot kita dibuang.
+  // Ini tetap berguna saat sepi; mekanisme UTAMA untuk kondisi ramai
+  // adalah gerbang PRIMARY_SILENCE_MS di bawah.
+  if (RELAY_ID > 1 && hopCount < MAX_HOP) {
     uint32_t key = ((uint32_t)gateId << 24) ^ uid32;
     for (int i = 0; i < QUEUE_SLOTS; i++) {
       if (hasPending[i] && pendingKeyArr[i] == key && !pendingCancelArr[i]) {
@@ -308,11 +358,18 @@ void handlePacket() {
   if (cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT || cmd == CMD_EXIT_REQ) addToSeenList(seenKey);
   String forwardPkt = decrementHopAndRebuild(pkt);
 
-  // Relay 1 memancar lebih dulu (slot 1). Relay 2 menunggu satu slot
-  // ekstra supaya bisa membatalkan diri kalau mendengar relay 1.
+  // Keputusan standby TIDAK di sini. Saat paket baru diterima, primer belum
+  // sempat memancarkan salinannya, jadi "primer senyap" akan selalu benar
+  // dan standby selalu ikut memancar (sudah terbukti di uji laju realistis:
+  // 11 dari 11 paket ikut dipancarkan). Keputusan dipindah ke flushPending,
+  // yaitu saat slot kita benar-benar tiba — di situ kita sudah punya
+  // kesempatan mendengar primer.
+  //
+  // Standby tetap memakai jeda lebih panjang (STANDBY_SLOT_MS) supaya ada
+  // jendela dengar sebelum ia memancar. Primer tetap di slot 260 ms.
   unsigned long delayMs = (RELAY_ID == 1)
     ? TX_SLOT_MS + random(0, 10)
-    : (TX_SLOT_MS * 2) + random(0, 10);
+    : STANDBY_SLOT_MS + random(0, 10);
 
   // Antre di slot bebas. Kalau antrean penuh, paket TERTUA DIBUANG tanpa
   // memancar: memancar seketika melanggar disiplin slot dan bisa menabrak
@@ -364,7 +421,7 @@ void handlePacket() {
 void setup() {
   Serial.begin(115200);
   delay(500);
-  Serial.printf("\n=== Relay Node v4 (ID: %d) ===\n", RELAY_ID);
+  Serial.printf("\n=== Relay Node v4 (ID: %d) :: %s ===\n", RELAY_ID, RELAY_LABEL);
   Serial.printf("Flush: 10min | TX delay: %dms | Resp listen: %dms\n\n",
                 TX_DELAY_MS, RESP_LISTEN_MS);
 
