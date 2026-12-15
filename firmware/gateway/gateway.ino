@@ -76,6 +76,33 @@ bool checkAndAddSeen(uint8_t gate, uint32_t uid) {
   return false;
 }
 
+// Antrean RESP terjadwal: delay dihitung dari penerimaan, TX dieksekusi
+// serviceRespQueue() di loop utama — RX LoRa tidak pernah terblokir
+// selama menunggu (waktu udara TX sendiri tetap blocking radio).
+#define RESP_QUEUE 4
+struct RespItem { uint8_t pkt[12]; unsigned long dueMs; };
+RespItem respQueue[RESP_QUEUE];
+int respQHead = 0, respQTail = 0, respQCount = 0;
+
+void serviceRespQueue() {
+  if (respQCount == 0) return;
+  RespItem &it = respQueue[respQHead];
+  if ((long)(millis() - it.dueMs) < 0) return;
+  char hex[25];
+  for (int i = 0; i < 12; i++) sprintf(hex + i * 2, "%02X", it.pkt[i]);
+  hex[24] = '\0';
+  Serial.printf("# [TX_START] cmd:0x%02X gate:%d UID:%02X%02X%02X%02X\n",
+    it.pkt[0], it.pkt[1], it.pkt[2], it.pkt[3], it.pkt[4], it.pkt[5]);
+  LoRa.beginPacket();
+  LoRa.print(hex);
+  LoRa.endPacket();
+  LoRa.receive();
+  Serial.printf("# [TX→Gate] cmd:0x%02X gate:%d UID:%02X%02X%02X%02X\n",
+    it.pkt[0], it.pkt[1], it.pkt[2], it.pkt[3], it.pkt[4], it.pkt[5]);
+  respQHead = (respQHead + 1) % RESP_QUEUE;
+  respQCount--;
+}
+
 void processSerialLine(String line) {
   line.trim();
   line.toUpperCase();
@@ -100,18 +127,17 @@ void processSerialLine(String line) {
     return;
   }
 
-  // Jeda sebelum TX — beri waktu relay selesai forward TAP_REQ
-  // agar tidak terjadi collision antara relay TX dan gateway RESP
-  delay(RESP_TX_DELAY_MS);
-
-  // Kirim via LoRa ke gate
-  LoRa.beginPacket();
-  LoRa.print(hex);
-  LoRa.endPacket();
-  LoRa.receive();
-
-  Serial.printf("# [TX→Gate] cmd:0x%02X gate:%d UID:%02X%02X%02X%02X\n",
-    pkt[0], pkt[1], pkt[2], pkt[3], pkt[4], pkt[5]);
+  // Jadwalkan TX: jeda dihitung dari sekarang, eksekusi di loop utama
+  // agar RX LoRa tetap dilayani selama menunggu (tidak blocking delay).
+  if (respQCount < RESP_QUEUE) {
+    RespItem &it = respQueue[respQTail];
+    memcpy(it.pkt, pkt, 12);
+    it.dueMs = millis() + RESP_TX_DELAY_MS;
+    respQTail = (respQTail + 1) % RESP_QUEUE;
+    respQCount++;
+  } else {
+    Serial.println("# [WARN] RESP queue penuh — RESP dibuang");
+  }
 }
 
 
@@ -135,6 +161,7 @@ void setup() {
 
 
 void loop() {
+  serviceRespQueue();
   // ── 1. Non-blocking Serial read ──────────────────────────
   while (Serial.available()) {
     char c = (char)Serial.read();
@@ -188,6 +215,7 @@ void loop() {
   // Heartbeat menaruh gate id di byte 2, jadi uid32 sudah unik per gate;
   // untuk TAP_REQUEST gate id ada di byte 1 dan harus ikut jadi kunci.
   uint8_t  pktGate = pkt[1];
+
   if (checkAndAddSeen(pktGate, uid32)) {
     Serial.printf("# [DEDUP] gate:%d UID:%08X skip\n", pktGate, uid32);
     return;

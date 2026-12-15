@@ -148,7 +148,7 @@ uint32_t uidToUint32(uint8_t *uid) {
 
 // TTL pendek: cukup menutup retry gate (0/5/10 s), bukan 10 menit.
 // Tanpa TTL, peserta dengan token lebih dari satu tidak bisa masuk lagi.
-#define SEEN_TTL_MS 15000UL
+#define SEEN_TTL_MS 2000UL               // > waktu salinan relay (<1,1 dtk), < retry gate (5 dtk): retry TIDAK boleh dibuang seen-list
 
 bool isInSeenList(uint32_t uid) {
   unsigned long now = millis();
