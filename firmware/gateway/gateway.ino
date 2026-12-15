@@ -18,7 +18,7 @@
 
 #define DEDUP_WINDOW_MS 3000
 #define DEDUP_LIST_SIZE 20
-#define RESP_TX_DELAY_MS 200   // jeda sebelum broadcast RESP (hindari collision dgn relay TX)
+#define RESP_TX_DELAY_MS 500   // jeda sebelum broadcast RESP (hindari collision dgn relay TX)
 
 // Kunci dedup menyertakan gate_id: kartu yang sama di dua gate berbeda
 // dalam <3 detik bukan duplikat. Tanpa gate_id, gate kedua tidak pernah

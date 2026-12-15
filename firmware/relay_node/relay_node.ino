@@ -153,15 +153,19 @@ uint32_t uidToUint32(uint8_t *uid) {
 bool isInSeenList(uint32_t uid) {
   unsigned long now = millis();
   for (int i = 0; i < seenCount; i++) {
-    if (seenList[i].uid == uid) {
-      if (now - seenList[i].ts < SEEN_TTL_MS) return true;
-      return false;   // entri kedaluwarsa → boleh diteruskan lagi
-    }
+    if (seenList[i].uid == uid && (now - seenList[i].ts < SEEN_TTL_MS)) return true;
+    // Entri kedaluwarsa dengan key sama TIDAK boleh menghentikan pencarian:
+    // duplikat basi di depan tidak boleh menutupi entri segar di belakangnya.
   }
   return false;
 }
 
 void addToSeenList(uint32_t uid) {
+  // Refresh entri lama dengan key sama alih-alih menambah duplikat —
+  // duplikat basi adalah penyebab isInSeenList generasi sebelumnya gagal.
+  for (int i = 0; i < seenCount; i++) {
+    if (seenList[i].uid == uid) { seenList[i].ts = (uint32_t)millis(); return; }
+  }
   if (seenCount < SEEN_LIST_SIZE) {
     seenList[seenCount++] = {uid, (uint32_t)millis()};
   } else {
@@ -280,6 +284,7 @@ void handlePacket() {
   payload.toUpperCase();
 
   int rssi = LoRa.packetRssi();
+  Serial.printf("[RXPKT] len:%d rssi:%d %s\n", payload.length(), rssi, payload.c_str());
 
   // Validasi format: harus tepat 24 char hex
   if (payload.length() != 24) {
@@ -363,7 +368,11 @@ void handlePacket() {
   // TAP_REQUEST dan HEARTBEAT dua-duanya didedup. Tanpa ini satu heartbeat
   // hop 3 diteruskan berantai oleh tiap relay dan memicu TX sia-sia.
   uint32_t seenKey = uid32 ^ ((uint32_t)gateId << 24);
-  if ((cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT || cmd == CMD_EXIT_REQ) && isInSeenList(seenKey)) {
+  bool seenHit = (cmd == CMD_TAP_REQ || cmd == CMD_HEARTBEAT || cmd == CMD_EXIT_REQ) && isInSeenList(seenKey);
+  if (cmd == CMD_TAP_REQ) {
+    Serial.printf("[SEEN] key:%08X count:%d hit:%d hop:%d\n", seenKey, seenCount, seenHit ? 1 : 0, hopCount);
+  }
+  if (seenHit) {
     Serial.printf("[SKIP] gate:%d UID:%08X cmd:0x%02X sudah di-forward\n",
                   gateId, uid32, cmd);
     return;
@@ -455,8 +464,6 @@ void loop() {
     flushSeenList();
   }
 
-  // ── Flush pending forward (non-blocking) ────────────────
-  flushPending();
 
   // ── Timeout response listening ──────────────────────────
   if (respListening && (millis() - listenStart >= RESP_LISTEN_MS)) {
@@ -465,6 +472,13 @@ void loop() {
                   listenUid, listenGate);
   }
 
-  // ── Cek packet masuk ────────────────────────────────────
+  // ── Cek packet masuk DULU ───────────────────────────────
+  // handlePacket memperbarui lastPrimaryHeard dan membatalkan slot
+  // standby (FAILOVER) dari salinan yang baru masuk. Keputusan standby
+  // di flushPending harus memakai state itu — kalau flush jalan duluan
+  // (urutan lama), ia memutuskan dengan state basi dan ikut memancar.
   handlePacket();
+
+  // ── Flush pending forward (non-blocking) ────────────────
+  flushPending();
 }

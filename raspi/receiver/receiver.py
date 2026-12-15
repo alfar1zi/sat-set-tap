@@ -49,6 +49,17 @@ STATUS_ICON = {
 response_queue = queue.Queue()
 detector = None
 
+_rawlog_f = None
+def _rawlog(s):
+    """Log mentah serial dengan cap waktu epoch — untuk korelasi timeline antar-node."""
+    global _rawlog_f
+    try:
+        if _rawlog_f is None:
+            _rawlog_f = open("/tmp/rx_raw.log", "a", buffering=1)
+        _rawlog_f.write(s + "\n")
+    except Exception:
+        pass
+
 def send_response_worker(ser):
     """
     Thread terpisah khusus untuk kirim response ke Serial.
@@ -62,6 +73,7 @@ def send_response_worker(ser):
                 break
             ser.write(line.encode("ascii"))
             ser.flush()
+            _rawlog(f"{time.time():.3f} TXRESP {line.strip()}")
             log.debug(f"Serial TX: {line.strip()}")
         except queue.Empty:
             continue
@@ -322,6 +334,7 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
             if not raw: continue
             line = raw.decode("ascii", errors="ignore").strip()
             if not line: continue
+            _rawlog(f"{time.time():.3f} RX {line}")
             if line.startswith("#"):
                 log.debug(f"GW: {line[1:].strip()}")
                 continue
