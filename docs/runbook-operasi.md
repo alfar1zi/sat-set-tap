@@ -380,3 +380,17 @@ laptop dengan `fsck.fat`.
    `sudo fsck.fat -a` (perbaiki).
 3. Jangan lupa `udisksctl unmount -b /dev/sdb1` sebelum mencabut kartu
    dari laptop.
+
+## Addendum sesi bring-up terakhir (2026-12-15)
+
+> Di luar isi utama di atas bila bertentangan, bagian ini yang berlaku.
+
+**Kata sandi sudo Pi tidak ditulis di repo.** Pegang dari password manager operator; bila pernah terekspos, rotasi segera via `passwd` di Pi. Jangan coba-coba kata sandi lain berulang kali: percobaan salah hanya menambah delay login (sudo/sshd). Image ini tidak memasang `pam_faillock`.
+
+**Receiver berjalan sebagai unit systemd `satset-receiver` (aktif).** Bila unit tidak aktif tetapi ada proses manual (`ps aux | grep receiver`), matikan proses manual itu dulu sebagai user pi (`kill <pid>`), lalu `sudo systemctl start satset-receiver`. Start manual darurat: `cd ~/sat-set-tap/raspi && setsid nohup .venv/bin/python3 receiver/receiver.py --serial /dev/sat-set-tap-gw >/tmp/receiver_manual.log 2>&1 &` — port serial tidak boleh dipakai dua proses.
+
+**Gateway boleh cabut-colok.** Receiver membuka ulang `/dev/sat-set-tap-gw` sendiri setelah putus (bukti: heartbeat mengalir lagi ≤35 detik setelah dicolok ulang, tanpa restart). Syarat: gateway tetap di port fisik Pi yang sama (symlink udev dipatok ke path port itu).
+
+**Cooldown tap 30 detik ada di gate, bukan server.** Tap ulang UID yang sama di gate yang sama dalam 30 detik ditahan firmware gate secara lokal (LED merah, packet tidak dikirim). Tap yang tidak tercatat di Pi sama sekali hampir selalu ini — tunggu 30 detik sejak tap terakhir di gate itu, bukan sejak tap keluar.
+
+**Keluar mengembalikan kuota.** `store_exit` mengembalikan `token_left` sampai `token_max`. Siklus masuk → keluar → masuk bekerja; kartu yang masih di dalam tetap tidak bisa dipakai orang kedua (token 0 selama di dalam).
