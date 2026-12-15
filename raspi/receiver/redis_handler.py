@@ -117,6 +117,14 @@ class GateRedis:
         if self.r.exists(reg_key):
             self.r.hset(reg_key, "last_exit", now_iso)
             self.r.incr("gate:counter:total_exit")
+            # Refund kuota masuk sampai maksimumnya: kartu yang sudah keluar
+            # boleh masuk lagi (re-entry konser). Dibatasi token_max supaya
+            # exit berulang tidak menggelembungkan kuota; kartu yang masih
+            # di dalam (token_left=0) tetap tidak bisa dipakai orang kedua.
+            tmax = int(self.r.hget(reg_key, "token_max") or 1)
+            cur = int(self.r.hget(reg_key, "token_left") or 0)
+            if cur < tmax:
+                self.r.hset(reg_key, "token_left", tmax)
             self._log_event(packet, "exit", now_iso, rssi=rssi)
             status, message = "exit", "Keluar dicatat"
         else:
