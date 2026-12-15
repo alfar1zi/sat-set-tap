@@ -60,7 +60,7 @@ def _rawlog(s):
     except Exception:
         pass
 
-def send_response_worker(ser):
+def send_response_worker(ser_holder):
     """
     Thread terpisah khusus untuk kirim response ke Serial.
     Semua response masuk ke queue dulu, dikirim satu per satu.
@@ -71,8 +71,9 @@ def send_response_worker(ser):
             line = response_queue.get(timeout=1)
             if line is None:  # signal stop
                 break
-            ser.write(line.encode("ascii"))
-            ser.flush()
+            s = ser_holder["ser"] if isinstance(ser_holder, dict) else ser_holder
+            s.write(line.encode("ascii"))
+            s.flush()
             _rawlog(f"{time.time():.3f} TXRESP {line.strip()}")
             log.debug(f"Serial TX: {line.strip()}")
         except queue.Empty:
@@ -317,8 +318,20 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
 
     log.info("Serial OK — menunggu data...\n")
 
+    # Holder agar writer thread selalu memakai fd terbaru setelah reopen
+    ser_holder = {"ser": ser}
+
+    def _reopen():
+        nonlocal ser
+        try: ser.close()
+        except Exception: pass
+        time.sleep(1)
+        ser = serial.Serial(port, baudrate, timeout=2)
+        ser_holder["ser"] = ser
+        log.info("Serial dibuka ulang — menunggu data...")
+
     # Start response writer thread
-    writer = threading.Thread(target=send_response_worker, args=(ser,), daemon=True)
+    writer = threading.Thread(target=send_response_worker, args=(ser_holder,), daemon=True)
     writer.start()
 
     # Start lockdown polling thread
@@ -328,10 +341,24 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
     poll_thread.start()
 
     # Main thread: baca Serial
+    _last_read_t = time.time()
+    _empty_fast = 0
     while True:
         try:
             raw  = ser.readline()
-            if not raw: continue
+            _now = time.time()
+            if not raw:
+                # fd mati (USB cabut) mengembalikan b'' hampir seketika
+                # berulang kali; timeout normal menunggu ~2 dtk.
+                _empty_fast = _empty_fast + 1 if (_now - _last_read_t < 0.5) else 0
+                _last_read_t = _now
+                if _empty_fast >= 20:
+                    log.warning("Serial sunyi beruntun (port mati?) — membuka ulang...")
+                    _empty_fast = 0
+                    _reopen()
+                continue
+            _empty_fast = 0
+            _last_read_t = _now
             line = raw.decode("ascii", errors="ignore").strip()
             if not line: continue
             _rawlog(f"{time.time():.3f} RX {line}")
@@ -369,7 +396,11 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
             break
         except Exception as e:
             log.error(f"Serial error: {e}")
-            time.sleep(0.5)
+            try:
+                _reopen()
+            except Exception as e2:
+                log.error(f"Reopen gagal: {e2}")
+                time.sleep(2)
 
 
 def run_mock(db: GateRedis):
