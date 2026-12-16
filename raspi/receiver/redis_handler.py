@@ -12,8 +12,17 @@ Key schema:
 
 import json
 import time
+from datetime import datetime
 from redis import Redis
 from redis.exceptions import WatchError
+
+
+def _now_pair():
+    """Return (naive local ISO string with ms, epoch ms) from one clock read."""
+    ms = int(time.time() * 1000)
+    dt = datetime.fromtimestamp(ms / 1000)
+    ts = dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ms % 1000:03d}"
+    return ts, ms
 
 
 class GateRedis:
@@ -22,6 +31,37 @@ class GateRedis:
             host=host, port=port, db=db,
             password=password, decode_responses=True
         )
+
+    def trace(self, stage: str, ts_ms: int = None, **fields) -> dict:
+        """
+        Simpan satu langkah alur tap ke list gate:trace (capped 2000).
+
+        Kanonik waktu = ts_ms (epoch milliseconds UTC); frontend memformat
+        ke timezone device masing-masing. Field None dibuang supaya payload
+        WebSocket tetap ringan.
+        """
+        ms = int(ts_ms) if ts_ms is not None else int(time.time() * 1000)
+        entry = {"ts_ms": ms, "stage": stage}
+        for k, v in fields.items():
+            if v is not None:
+                entry[k] = v
+        try:
+            pipe = self.r.pipeline()
+            pipe.lpush("gate:trace", json.dumps(entry, ensure_ascii=False, default=str))
+            pipe.ltrim("gate:trace", 0, 1999)
+            pipe.execute()
+        except Exception:
+            pass
+        return entry
+
+    def get_trace(self, limit: int = 200) -> list:
+        out = []
+        for raw in self.r.lrange("gate:trace", 0, max(0, limit - 1)):
+            try:
+                out.append(json.loads(raw))
+            except Exception:
+                continue
+        return out
 
     def ping(self) -> bool:
         try:
@@ -52,10 +92,8 @@ class GateRedis:
             original = seen.decode() if isinstance(seen, bytes) else seen
             # Catat retry ke log supaya bisa dihitung di chart. Tanpa ini
             # status duplicate tidak pernah muncul dan seri "Retry" selalu 0.
-            from datetime import datetime
-            now = datetime.now()
-            ts  = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
-            self._log_event(packet, "duplicate", ts, rssi=rssi)
+            ts, ms = _now_pair()
+            self._log_event(packet, "duplicate", ts, rssi=rssi, ts_ms=ms)
             return {
                 "status":          "duplicate",
                 "original_status": original,
@@ -64,22 +102,7 @@ class GateRedis:
                 "message":         f"Packet retry — sudah diproses ({original})",
             }
 
-        import time
-        t0 = time.time()
         result = self._apply_tap(packet, rssi)
-        latency_ms = int((time.time() - t0) * 1000)
-        result["latency_ms"] = latency_ms
-        # tempel latency ke entri log yang barusan ditulis
-        raw = self.r.lindex("gate:log", 0)
-        if raw:
-            try:
-                entry = json.loads(raw)
-                if (entry.get("ktp_uid") == packet.ktp_uid
-                        and entry.get("packet_ts") == packet.timestamp):
-                    entry["latency_ms"] = latency_ms
-                    self.r.lset("gate:log", 0, json.dumps(entry))
-            except Exception:
-                pass
         self.r.set(dedup_key, result["status"], ex=30)
         return result
 
@@ -108,14 +131,12 @@ class GateRedis:
                 "message":         f"Packet retry — sudah dicatat ({original})",
             }
 
-        from datetime import datetime
-        now     = datetime.now()
-        now_iso = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
+        now_iso, now_ms = _now_pair()
         uid     = packet.ktp_uid
         reg_key = f"gate:registered:{uid}"
 
         if self.r.exists(reg_key):
-            self.r.hset(reg_key, "last_exit", now_iso)
+            self.r.hset(reg_key, mapping={"last_exit": now_iso, "last_exit_ms": now_ms})
             self.r.incr("gate:counter:total_exit")
             # Refund kuota masuk sampai maksimumnya: kartu yang sudah keluar
             # boleh masuk lagi (re-entry konser). Dibatasi token_max supaya
@@ -125,13 +146,13 @@ class GateRedis:
             cur = int(self.r.hget(reg_key, "token_left") or 0)
             if cur < tmax:
                 self.r.hset(reg_key, "token_left", tmax)
-            self._log_event(packet, "exit", now_iso, rssi=rssi)
+            self._log_event(packet, "exit", now_iso, rssi=rssi, ts_ms=now_ms)
             status, message = "exit", "Keluar dicatat"
         else:
-            self._log_event(packet, "exit_unknown", now_iso, rssi=rssi)
+            self._log_event(packet, "exit_unknown", now_iso, rssi=rssi, ts_ms=now_ms)
             status, message = "exit_unknown", "Kartu tidak terdaftar — tetap dibuka"
 
-        self._update_stats(packet.gate_id, now_iso)
+        self._update_stats(packet.gate_id, now_iso, now_ms=now_ms)
         self.r.set(dedup_key, status, ex=30)
         return {"status": status, "ktp_uid": uid,
                 "gate_id": packet.gate_id, "message": message}
@@ -142,11 +163,9 @@ class GateRedis:
         Tanpa ini, tap saat lockdown tidak meninggalkan jejak di gate:log
         dan panel "kenapa ditolak" selalu kosong.
         """
-        from datetime import datetime
-        now = datetime.now()
-        ts  = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
-        self._log_event(packet, "denied_locked", ts, rssi=rssi)
-        self._update_stats(packet.gate_id, ts)
+        ts, ms = _now_pair()
+        self._log_event(packet, "denied_locked", ts, rssi=rssi, ts_ms=ms)
+        self._update_stats(packet.gate_id, ts, now_ms=ms)
 
     def log_wrong_direction(self, packet, rssi: int = 0) -> None:
         """
@@ -155,16 +174,17 @@ class GateRedis:
         masuk. Ditolak tanpa membuka gate dan tanpa mengubah kuota, tapi
         tetap masuk log supaya salah pasang firmware terlihat di dashboard.
         """
-        from datetime import datetime
-        now = datetime.now()
-        ts  = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
-        self._log_event(packet, "denied_wrong_direction", ts, rssi=rssi)
-        self._update_stats(packet.gate_id, ts)
+        ts, ms = _now_pair()
+        self._log_event(packet, "denied_wrong_direction", ts, rssi=rssi, ts_ms=ms)
+        self._update_stats(packet.gate_id, ts, now_ms=ms)
 
     def _apply_tap(self, packet, rssi: int = 0) -> dict:
-        from datetime import datetime
-        now     = datetime.now()
-        now_iso = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond//1000:03d}"
+        t0 = time.time()
+
+        def _lat():
+            return int((time.time() - t0) * 1000)
+
+        now_iso, now_ms = _now_pair()
         uid     = packet.ktp_uid
         reg_key = f"gate:registered:{uid}"
 
@@ -173,13 +193,16 @@ class GateRedis:
 
         if not reg_data:
             # UID tidak terdaftar
-            self._log_event(packet, "denied_unregistered", now_iso, rssi=rssi)
-            self._update_stats(packet.gate_id, now_iso)
+            lat = _lat()
+            self._log_event(packet, "denied_unregistered", now_iso, rssi=rssi,
+                            latency_ms=lat, ts_ms=now_ms)
+            self._update_stats(packet.gate_id, now_iso, now_ms=now_ms)
             return {
                 "status":   "denied_unregistered",
                 "ktp_uid":  uid,
                 "gate_id":  packet.gate_id,
                 "message":  "UID tidak terdaftar",
+                "latency_ms": lat,
             }
 
         token_left = int(reg_data.get("token_left", 0))
@@ -187,8 +210,10 @@ class GateRedis:
 
         if token_left <= 0:
             # Token habis
-            self._log_event(packet, "denied_token_empty", now_iso, reg_data, rssi=rssi)
-            self._update_stats(packet.gate_id, now_iso)
+            lat = _lat()
+            self._log_event(packet, "denied_token_empty", now_iso, reg_data,
+                            rssi=rssi, latency_ms=lat, ts_ms=now_ms)
+            self._update_stats(packet.gate_id, now_iso, now_ms=now_ms)
             return {
                 "status":   "denied_token_empty",
                 "ktp_uid":  uid,
@@ -196,27 +221,33 @@ class GateRedis:
                 "token_left": 0,
                 "token_max":  token_max,
                 "message":  "Token habis",
+                "latency_ms": lat,
             }
 
         # ── Allow — kurangi token secara atomik ───────────────
         # HGETALL lalu HSET tanpa WATCH membuat dua gate yang tap
         # bersamaan sama-sama membaca token_left=1 dan sama-sama
         # menulis 0 → dua orang masuk dengan satu token.
-        new_token = self._consume_token(reg_key, now_iso)
+        new_token = self._consume_token(reg_key, now_iso, now_ms=now_ms)
         if new_token < 0:
             if new_token == -1:
                 # Record hilang di tengah jalan (UID di-revoke saat tap)
-                self._log_event(packet, "denied_unregistered", now_iso, rssi=rssi)
-                self._update_stats(packet.gate_id, now_iso)
+                lat = _lat()
+                self._log_event(packet, "denied_unregistered", now_iso, rssi=rssi,
+                                latency_ms=lat, ts_ms=now_ms)
+                self._update_stats(packet.gate_id, now_iso, now_ms=now_ms)
                 return {
                     "status":   "denied_unregistered",
                     "ktp_uid":  uid,
                     "gate_id":  packet.gate_id,
                     "message":  "UID tidak terdaftar",
+                    "latency_ms": lat,
                 }
             # Kalah balapan: kuota sudah habis
-            self._log_event(packet, "denied_token_empty", now_iso, reg_data, rssi=rssi)
-            self._update_stats(packet.gate_id, now_iso)
+            lat = _lat()
+            self._log_event(packet, "denied_token_empty", now_iso, reg_data,
+                            rssi=rssi, latency_ms=lat, ts_ms=now_ms)
+            self._update_stats(packet.gate_id, now_iso, now_ms=now_ms)
             return {
                 "status":     "denied_token_empty",
                 "ktp_uid":    uid,
@@ -224,10 +255,13 @@ class GateRedis:
                 "token_left": 0,
                 "token_max":  token_max,
                 "message":    "Token habis",
+                "latency_ms": lat,
             }
 
-        self._log_event(packet, "allowed", now_iso, reg_data, new_token, rssi=rssi)
-        self._update_stats(packet.gate_id, now_iso)
+        lat = _lat()
+        self._log_event(packet, "allowed", now_iso, reg_data, new_token,
+                        rssi=rssi, latency_ms=lat, ts_ms=now_ms)
+        self._update_stats(packet.gate_id, now_iso, now_ms=now_ms)
         # Backend membaca gate:counter:total_entry (O(1)); tanpa ini
         # dashboard selalu menampilkan "Sudah Masuk: 0" untuk tap nyata.
         self.r.incr("gate:counter:total_entry")
@@ -240,9 +274,11 @@ class GateRedis:
             "token_max":  token_max,
             "name":       reg_data.get("name", ""),
             "message":    f"Masuk — token sisa: {new_token}/{token_max}",
+            "latency_ms": lat,
         }
 
-    def _consume_token(self, key: str, now_iso: str, attempts: int = 50):
+    def _consume_token(self, key: str, now_iso: str, now_ms: int = None,
+                       attempts: int = 50):
         """
         Kurangi token_left secara atomik dengan WATCH/MULTI.
 
@@ -272,6 +308,8 @@ class GateRedis:
                         "token_left": left - 1,
                         "last_entry": now_iso,
                     }
+                    if now_ms is not None:
+                        updates["last_entry_ms"] = now_ms
                     pipe.hset(key, mapping=updates)
                     if first_entry:
                         pipe.incr("gate:counter:unique_entry")
@@ -283,7 +321,7 @@ class GateRedis:
 
     def _log_event(self, packet, status: str, ts: str,
                    reg_data: dict = None, token_left: int = None,
-                   rssi: int = 0, latency_ms: int = None):
+                   rssi: int = 0, latency_ms: int = None, ts_ms: int = None):
         entry = {
             "command":          packet.command_label,
             "gate_id":          packet.gate_id,
@@ -294,6 +332,8 @@ class GateRedis:
             "crc_valid":        packet.is_crc_valid,
             "rssi":             rssi,
         }
+        if ts_ms is not None:
+            entry["ts_ms"] = int(ts_ms)
         if latency_ms is not None:
             entry["latency_ms"] = latency_ms
         if reg_data:
@@ -305,13 +345,18 @@ class GateRedis:
         self.r.lpush("gate:log", json.dumps(entry))
         self.r.ltrim("gate:log", 0, 999)
 
-        # Simpan detail event per UID
-        self.r.hset(f"gate:event:{packet.ktp_uid}", mapping={
-            "status":    status,
-            "gate_id":   packet.gate_id,
-            "timestamp": ts,
-            "raw_hex":   packet.raw_hex,
-        })
+        # Simpan detail event per UID. Retry (duplicate) tidak boleh
+        # menimpa keputusan asli di gate:event:{uid}.
+        if status != "duplicate":
+            ev = {
+                "status":    status,
+                "gate_id":   packet.gate_id,
+                "timestamp": ts,
+                "raw_hex":   packet.raw_hex,
+            }
+            if ts_ms is not None:
+                ev["ts_ms"] = int(ts_ms)
+            self.r.hset(f"gate:event:{packet.ktp_uid}", mapping=ev)
         return entry
 
     def store_latency(self, gate_id: int, latency_ms: int):
@@ -339,24 +384,33 @@ class GateRedis:
     def store_heartbeat(self, gate_id: int, rssi: int = 0, gate_uptime: int = -1,
                         reader_fail: int = 0):
         """Simpan heartbeat dari gate node ke Redis."""
-        from datetime import datetime
         key = f"gate:heartbeat:{gate_id}"
-        now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-        self.r.hset(key, mapping={
+        _, now_ms = _now_pair()
+        now = datetime.fromtimestamp(now_ms / 1000).strftime("%Y-%m-%dT%H:%M:%S")
+        pipe = self.r.pipeline()
+        pipe.hset(key, mapping={
             "gate_id":        gate_id,
             "last_heartbeat": now,
+            "last_heartbeat_ms": now_ms,
             "rssi":           rssi,
             "gate_uptime_s":  gate_uptime,
             "reader_fail":    reader_fail,
         })
         # TTL: expired setelah 10 menit (cleanup otomatis jika gate mati total)
-        self.r.expire(key, 600)
+        pipe.expire(key, 600)
+        # Gate yang baru menyalakan heartbeat (belum pernah tap) harus tetap
+        # muncul di gate:index — kalau tidak, dashboard/online count tidak
+        # melihatnya begitu gate:index sudah berisi gate lain.
+        pipe.sadd("gate:index", str(gate_id))
+        pipe.execute()
 
-    def _update_stats(self, gate_id: int, ts: str):
+    def _update_stats(self, gate_id: int, ts: str, now_ms: int = None):
         key = f"gate:stats:{gate_id}"
         pipe = self.r.pipeline()
         pipe.hincrby(key, "total_tap", 1)
         pipe.hset(key, "last_seen", ts)
+        if now_ms is not None:
+            pipe.hset(key, "last_seen_ms", int(now_ms))
         # Indeks gate: supaya pembaca tidak perlu SCAN seluruh keyspace
         # (mahal saat peserta ribuan karena satu keyspace dengan
         # gate:registered:*).
@@ -409,13 +463,30 @@ class GateRedis:
             self.r.delete(*keys)
 
     def flush_event_only(self):
-        """Flush event log saja, tapi pertahankan data registrasi."""
-        for key in ["gate:log", "gate:uid:seen"]:
-            self.r.delete(key)
-        for key in self.r.scan_iter("gate:stats:*"):
-            self.r.delete(key)
-        for key in self.r.scan_iter("gate:event:*"):
-            self.r.delete(key)
+        """
+        Flush event log saja, tapi pertahankan data registrasi.
+
+        Semua counter/telemetri event ikut dihapus supaya dashboard tidak
+        menyisakan angka lama setelah flush (dulu unique_entry, total_exit,
+        latency, trace, dan dedup tertinggal).
+        """
+        pipe = self.r.pipeline()
+        pipe.delete("gate:log", "gate:uid:seen", "gate:trace")
+        pipe.delete("gate:counter:total_entry", "gate:counter:unique_entry",
+                    "gate:counter:total_exit")
+        for pattern in ("gate:stats:*", "gate:event:*", "gate:latency:*",
+                        "gate:air-latency:*", "gate:dedup:*"):
+            for key in self.r.scan_iter(pattern):
+                pipe.delete(key)
+        pipe.execute()
+        # Reset last_entry semua peserta terdaftar.
+        uids = list(self.r.smembers("gate:registered:all"))
+        if uids:
+            p2 = self.r.pipeline()
+            for uid in uids:
+                p2.hset(f"gate:registered:{uid}", mapping={"last_entry": "-"})
+                p2.hdel(f"gate:registered:{uid}", "last_entry_ms")
+            p2.execute()
 
     def import_uids(self, rows: list, token_max: int = None) -> dict:
         """
@@ -426,13 +497,15 @@ class GateRedis:
 
         Return summary: {"added", "updated", "skipped", "errors"}.
         """
-        from datetime import datetime
-        now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+        now_iso, now_ms = _now_pair()
+        now = now_iso[:19]
 
         def _normalize_uid(raw: str) -> str:
             uid = raw.strip().replace(":", "").replace(" ", "").replace("-", "").upper()
+            if len(uid) != 8:
+                raise ValueError("UID harus 8 karakter hex")
             bytes.fromhex(uid)  # validasi hex
-            return uid[:8]
+            return uid
 
         added   = 0
         updated = 0
@@ -487,6 +560,7 @@ class GateRedis:
                     "token_max":     tok,
                     "token_left":    tok,
                     "registered_at": now,
+                    "registered_at_ms": now_ms,
                     "last_entry":    "-",
                 })
             pipe.sadd("gate:registered:all", uid)

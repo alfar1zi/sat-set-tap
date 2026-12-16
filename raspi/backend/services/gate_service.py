@@ -20,6 +20,47 @@ from collections import defaultdict
 from backend.services.redis_service import r
 
 
+def to_epoch_ms(ts):
+    """
+    Ubah timestamp string (naive server-local, dengan/tanpa ms) jadi epoch ms.
+
+    Semua timestamp receiver lama ditulis `datetime.now()` tanpa offset;
+    nilai itu wall-clock server (Pi = Asia/Jakarta), jadi konversi ke epoch
+    memakai timezone lokal server. Frontend lalu menampilkannya kembali
+    dalam timezone device pengguna (Windows/Linux/macOS).
+    """
+    if ts is None:
+        return None
+    s = str(ts).strip()
+    if not s or s == "-":
+        return None
+    s = s.replace(" ", "T")
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        try:
+            return int(datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").timestamp() * 1000)
+        except Exception:
+            return None
+
+
+def entry_ts_ms(e: dict):
+    """Epoch ms kanonik sebuah entri log/trace."""
+    if not isinstance(e, dict):
+        return None
+    v = e.get("ts_ms")
+    if v is not None:
+        try:
+            return int(v)
+        except Exception:
+            pass
+    return to_epoch_ms(e.get("timestamp") or e.get("server_timestamp")
+                       or e.get("last_heartbeat"))
+
+
 def _gate_ids() -> list:
     """
     Daftar gate dari set indeks gate:index (O(1) SMEMBERS).
@@ -63,25 +104,41 @@ def get_stats(entered: int | None = None) -> dict:
 
     for gid in _gate_ids():
         data = r.hgetall(f"gate:stats:{gid}")
+        ls = data.get("last_seen", "-")
+        ls_ms = data.get("last_seen_ms")
+        try:
+            ls_ms = int(ls_ms) if ls_ms is not None else to_epoch_ms(ls)
+        except Exception:
+            ls_ms = to_epoch_ms(ls)
         gate_stats[f"gate_{gid}"] = {
             "total_tap": int(data.get("total_tap", 0)),
-            "last_seen": data.get("last_seen", "-"),
+            "last_seen": ls,
+            "last_seen_ms": ls_ms,
         }
 
     for gid in _gate_ids():
         hb_data   = r.hgetall(f"gate:heartbeat:{gid}")
         gate_name = f"gate_{gid}"
         if gate_name not in gate_stats:
-            gate_stats[gate_name] = {"total_tap": 0, "last_seen": "-"}
+            gate_stats[gate_name] = {"total_tap": 0, "last_seen": "-",
+                                     "last_seen_ms": None}
         last_hb = hb_data.get("last_heartbeat", "")
         online  = False
-        if last_hb:
-            try:
+        hb_ms = hb_data.get("last_heartbeat_ms")
+        try:
+            if hb_ms is not None:
+                online = (time.time() * 1000 - int(hb_ms)) / 1000 < HB_TIMEOUT
+            elif last_hb:
                 hb_time = datetime.strptime(last_hb, "%Y-%m-%dT%H:%M:%S")
                 online  = (now - hb_time).total_seconds() < HB_TIMEOUT
-            except Exception:
-                pass
+        except Exception:
+            pass
         gate_stats[gate_name]["online"] = online
+        try:
+            gate_stats[gate_name]["last_heartbeat_ms"] = (
+                int(hb_ms) if hb_ms is not None else to_epoch_ms(last_hb))
+        except Exception:
+            gate_stats[gate_name]["last_heartbeat_ms"] = to_epoch_ms(last_hb)
         # reader_fail=1 → PN532 bisu. Gate masih mengirim heartbeat, jadi
         # "online" saja menyesatkan: tampilkan sebagai reader bermasalah.
         gate_stats[gate_name]["reader_ok"] = (hb_data.get("reader_fail", "0") == "0")
@@ -105,14 +162,16 @@ def get_stats(entered: int | None = None) -> dict:
         "gates":                gate_stats,
         "online_gates":         online_count,
         "timestamp":            time.strftime("%H:%M:%S"),
+        "server_ts_ms":         int(time.time() * 1000),
     }
 
 
 # Alasan penolakan yang mungkin muncul di gate:log
 DENY_REASONS = {
-    "denied_unregistered": "Kartu belum terdaftar",
-    "denied_token_empty":  "Kuota habis",
-    "denied_locked":       "Gate terkunci",
+    "denied_unregistered":    "Kartu belum terdaftar",
+    "denied_token_empty":     "Kuota habis",
+    "denied_locked":          "Gate terkunci",
+    "denied_wrong_direction": "Arah gate salah",
 }
 
 # Jendela waktu untuk panel "Kenapa ditolak"
@@ -127,26 +186,22 @@ def get_deny_reasons() -> dict:
     menunjukkan sebabnya tanpa perlu buka terminal. Sumbernya gate:log
     (500 entri terakhir), jadi tidak perlu key Redis baru.
     """
-    cutoff = time.time() - DENY_WINDOW_MIN * 60
+    cutoff_ms = (time.time() - DENY_WINDOW_MIN * 60) * 1000
     counts = {k: 0 for k in DENY_REASONS}
-    last   = {}
+    last_ms = {}
     total  = 0
 
-    for raw in r.lrange("gate:log", 0, 499):
+    for e in get_log_entries(500):
         try:
-            e  = json.loads(raw)
-            ts = e.get("server_timestamp") or e.get("timestamp") or ""
-            if not ts:
-                continue
-            dt = datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S")
-            if dt.timestamp() < cutoff:
+            ms = entry_ts_ms(e)
+            if ms is None or ms < cutoff_ms:
                 continue
             status = e.get("status", "")
             if status not in DENY_REASONS:
                 continue
             counts[status] += 1
             total          += 1
-            last[status]    = ts[11:19]
+            last_ms[status] = ms
         except Exception:
             continue
 
@@ -158,7 +213,9 @@ def get_deny_reasons() -> dict:
                 "status": k,
                 "label":  label,
                 "count":  counts[k],
-                "last":   last.get(k, "-"),
+                "last":   (time.strftime("%H:%M:%S", time.localtime(last_ms[k] / 1000))
+                           if k in last_ms else "-"),
+                "last_ms": last_ms.get(k),
             }
             for k, label in DENY_REASONS.items()
         ],
@@ -197,9 +254,11 @@ def _common_token_max():
     counts = r.hgetall("gate:meta:token_max")
     if not counts:
         return None
-    if len(counts) != 1:
+    # Field dengan hitungan 0 ditinggalkan oleh re-import/revoke; abaikan.
+    positive = {k: int(v) for k, v in counts.items() if int(v or 0) > 0}
+    if len(positive) != 1:
         return None          # peserta punya token_max berbeda-beda
-    return int(next(iter(counts)))
+    return int(next(iter(positive)))
 
 
 def _count_entered_scan() -> int:
@@ -268,55 +327,113 @@ def get_snapshot() -> dict:
         "network":      get_network(),
         "quota":        _quota_body(entered, token_max),
         "deny_reasons": get_deny_reasons(),
+        "trace":        get_trace(300),
     }
+
+
+def get_log_entries(limit: int = 100) -> list:
+    """Entri gate:log terbaru dengan ts_ms kanonik (termasuk data lama)."""
+    try:
+        limit = max(1, min(int(limit or 100), 1000))
+    except Exception:
+        limit = 100
+    out = []
+    for raw in r.lrange("gate:log", 0, limit - 1):
+        try:
+            e = json.loads(raw)
+            if not isinstance(e, dict):
+                continue
+            ms = entry_ts_ms(e)
+            if ms is not None:
+                e["ts_ms"] = ms
+            out.append(e)
+        except Exception:
+            continue
+    return out
+
+
+def get_trace(limit: int = 200) -> list:
+    """
+    Log alur receiver/transmit: RX, DECISION, TX, GATEWAY, SERIAL.
+
+    Berbeda dari gate:log (hanya keputusan akhir), gate:trace menyimpan
+    seluruh tahap termasuk paket gagal/CRC error dan balasan yang dikirim
+    balik ke gateway.
+    """
+    try:
+        limit = max(1, min(int(limit or 200), 2000))
+    except Exception:
+        limit = 200
+    out = []
+    for raw in r.lrange("gate:trace", 0, limit - 1):
+        try:
+            e = json.loads(raw)
+            if not isinstance(e, dict):
+                continue
+            if e.get("ts_ms") is None:
+                ms = to_epoch_ms(e.get("timestamp") or e.get("ts"))
+                if ms is not None:
+                    e["ts_ms"] = ms
+            out.append(e)
+        except Exception:
+            continue
+    return out
 
 
 def get_analytics() -> dict:
     """
     Data untuk chart tap per menit, per gate.
     Ambil 1000 entri terakhir dari gate:log dan kelompokkan per menit.
+
+    Bucket memakai epoch-ms (menit UTC) sehingga tidak bergantung timezone;
+    `labels_ms` dipakai frontend untuk memformat HH:MM di timezone device.
     """
     entries  = r.lrange("gate:log", 0, 999)
-    per_all  = defaultdict(lambda: {"allowed": 0, "denied": 0, "retry": 0})
-    per_gate = defaultdict(lambda: defaultdict(lambda: {"allowed": 0, "denied": 0, "retry": 0}))
+    keys = ("allowed", "denied", "retry", "exit")
+    per_all  = defaultdict(lambda: {k: 0 for k in keys})
+    per_gate = defaultdict(lambda: defaultdict(lambda: {k: 0 for k in keys}))
 
     for raw in entries:
         try:
             e      = json.loads(raw)
-            ts     = e.get("server_timestamp") or e.get("timestamp", "")
-            if not ts or "T" not in ts:
+            ms     = entry_ts_ms(e)
+            if ms is None:
                 continue
-            minute  = ts[:16].replace("T", " ")
-            status  = e.get("status", "")
+            minute = (ms // 60000) * 60000
+            status = e.get("status", "")
             gate_id = str(e.get("gate_id", "all"))
             # duplicate = paket retry yang keputusannya sudah pernah diputar.
-            # Menghitungnya sebagai "denied" membuat satu tap tampil dua kali
-            # (sekali ditolak, sekali retry) di chart.
+            # exit/exit_unknown adalah kejadian keluar yang sah — bukan ditolak.
             if status == "allowed":
                 key = "allowed"
             elif status == "duplicate":
                 key = "retry"
-            else:
+            elif status in ("exit", "exit_unknown"):
+                key = "exit"
+            elif str(status).startswith("denied"):
                 key = "denied"
+            else:
+                continue
             per_all[minute][key]           += 1
             per_gate[gate_id][minute][key] += 1
         except Exception:
             continue
 
-    sorted_minutes = sorted(per_all.keys())[-30:]
+    signed = sorted(per_all.keys())[-30:]
+    labels = [datetime.fromtimestamp(m / 1000).strftime("%Y-%m-%d %H:%M") for m in signed]
     gates_data = {}
     for gid, minutes in per_gate.items():
         gates_data[f"gate_{gid}"] = {
-            "allowed": [minutes.get(m, {}).get("allowed", 0) for m in sorted_minutes],
-            "denied":  [minutes.get(m, {}).get("denied",  0) for m in sorted_minutes],
-            "retry":   [minutes.get(m, {}).get("retry",   0) for m in sorted_minutes],
+            k: [minutes.get(m, {}).get(k, 0) for m in signed] for k in keys
         }
 
     return {
-        "labels":      sorted_minutes,
-        "all_allowed": [per_all[m]["allowed"] for m in sorted_minutes],
-        "all_denied":  [per_all[m]["denied"]  for m in sorted_minutes],
-        "all_retry":   [per_all[m].get("retry", 0) for m in sorted_minutes],
+        "labels":      labels,
+        "labels_ms":   signed,
+        "all_allowed": [per_all[m]["allowed"] for m in signed],
+        "all_denied":  [per_all[m]["denied"]  for m in signed],
+        "all_retry":   [per_all[m]["retry"]   for m in signed],
+        "all_exit":    [per_all[m]["exit"]    for m in signed],
         "gates":       gates_data,
     }
 
@@ -388,9 +505,11 @@ def get_network() -> dict:
         # Riwayat latensi tumbuh terus; cukup 200 sampel terbaru untuk
         # current/min/max/avg/history. lrange(0,-1) menarik semuanya.
         latencies = r.lrange(f"gate:latency:{gid}", 0, 199)
-        nums = [int(x) for x in latencies]
+        nums = [int(x) for x in latencies]  # LPUSH → [0] = terbaru
 
-        rssi_values = rssi_by_gate.get(gid, [])[-20:]
+        # gate:log juga LPUSH (terbaru di depan); ambil 20 terbaru lalu
+        # balik supaya history berurutan lama→baru.
+        rssi_values = rssi_by_gate.get(gid, [])[:20]
 
         result[f"gate_{gid}"] = {
             "latency": {
@@ -400,13 +519,13 @@ def get_network() -> dict:
                 "max":     max(nums) if nums else 0,
                 "avg":     round(sum(nums) / len(nums)) if nums else 0,
                 "samples": len(nums),
-                "history": nums[-20:],
+                "history": list(reversed(nums[:20])),
             },
             "rssi": {
-                "current": rssi_values[-1]  if rssi_values else 0,
+                "current": rssi_values[0]  if rssi_values else 0,
                 "avg":     round(sum(rssi_values) / len(rssi_values)) if rssi_values else 0,
                 "min":     min(rssi_values) if rssi_values else 0,
-                "history": rssi_values[-20:],
+                "history": list(reversed(rssi_values[:20])),
             },
         }
     return result

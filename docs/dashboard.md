@@ -26,14 +26,38 @@ Untuk **operator gate** — monitoring realtime dari jarak jauh.
 
 | Fitur | Keterangan |
 |-------|------------|
-| Stats realtime | Terdaftar, sudah masuk, total tap, gate online |
+| Stats realtime | Terdaftar, sudah masuk, total tap, total keluar, gate online |
 | Security Monitor | 4 jenis anomali: TAILGATING, UNKNOWN_FLOOD, RAPID_CROSS_GATE, GATE_SILENT |
-| AI Forecast | Prediksi kepadatan per gate 5 menit ke depan (HIGH/MED/LOW) |
 | Network Status | Latency + RSSI signal bars per gate |
 | Gate Cards | Status online/offline, total tap, lockdown control |
-| Lockdown | Kunci/buka gate dari jarak jauh — auto-lockdown saat anomali HIGH |
-| Chart | Frekuensi tap per menit per gate |
-| Ticker | 3 event tap terbaru secara realtime |
+| Chart | Tap per menit (diterima/ditolak) dan latensi proses per gate |
+| Alur RX / TX | Jejak lengkap tap: RX receiver, keputusan, TX balasan, log gateway |
+| Log Tap | Keputusan masuk/keluar/ditolak/retry per tap |
+
+### Log Receiver & Transmit (`#flow`)
+
+Tab **Alur RX / TX** membaca list Redis `gate:trace` (disimpan receiver,
+capped 2000 entri, 300 terbaru dikirim di snapshot WebSocket). Setiap
+transaksi memiliki `trace_id` yang sama dari RX sampai TX:
+
+| Stage | Arti |
+|-------|------|
+| `RX` | Paket diterima dari serial gateway; gagal parse/CRC juga dicatat (`ok:false`) |
+| `GATEWAY` | Baris debug gateway (`[RXLoRa]`, `[TX_START]`, `[TXGate]`, `[DBG]`) |
+| `DECISION` | Keputusan server: `allowed`, `denied_*`, `exit`, `duplicate` + `outcome` |
+| `TX` | `RESP:*` benar-benar ditulis ke serial gateway (`tx_ok` true/false) |
+| `HEARTBEAT` / `SERIAL` | Heartbeat gate dan kejadian buka-ulang serial |
+
+Endpoint REST: `GET /api/trace?limit=200`.
+
+### Waktu
+
+Semua waktu kanonik disimpan sebagai epoch milidetik (`ts_ms`) di
+`gate:log` dan `gate:trace`; `analytics` menyertakan `labels_ms`. Browser
+memformat ke timezone **perangkat pengguna** (Windows/Linux/macOS), bukan
+menyalin jam dinding Raspberry Pi. Entri lama tanpa `ts_ms` dikonversi
+backend memakai timezone server (Asia/Jakarta). Agar akurat, jam Pi harus
+tersinkron NTP (`timedatectl show -p NTPSynchronized` = `yes`).
 
 ---
 

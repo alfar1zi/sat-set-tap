@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Sat Set Tap — Data View</title>
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="data.css">
   <style>
     /* ── Data View tambahan ── */
     .nav-tabs {
@@ -278,7 +278,7 @@
   <div class="section-box">
     <div class="filter-bar">
       <button class="filter-btn active" data-lf="all"      onclick="setLogFilter('all',this)">Semua</button>
-      <button class="filter-btn active" data-lf="allowed"  onclick="setLogFilter('allowed',this)">✓ Masuk</button>
+      <button class="filter-btn"        data-lf="allowed"  onclick="setLogFilter('allowed',this)">✓ Masuk</button>
       <button class="filter-btn deny"   data-lf="denied"   onclick="setLogFilter('denied',this)">✗ Ditolak</button>
       <button class="filter-btn"        data-lf="manual"   onclick="setLogFilter('manual',this)">📝 Manual</button>
       <div style="margin-left:auto;display:flex;gap:.5rem">
@@ -404,55 +404,111 @@ let currentSearch = '';
 let currentLogFilter = 'all';
 let checkinUid    = null;
 
+// ── Helpers: formatting & escaping ───────────────────────────
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+// Format epoch-ms in the device's local timezone (never server wall-clock).
+function fmtMs(ms, withDate) {
+  if (ms === null || ms === undefined || ms === '') return '';
+  const n = Number(ms);
+  if (!Number.isFinite(n)) return '';
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return '';
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  if (withDate === false) return time;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${time}`;
+}
+
+// Legacy fallback when an epoch-ms field is absent.
+function legacyStamp(s) {
+  if (!s) return '-';
+  return String(s).replace('T', ' ').slice(0, 19);
+}
+
+// Fallback for peserta rows: prefer local epoch-ms, then legacy string.
+function fmtPesertaStamp(ms, legacy) {
+  if (ms !== null && ms !== undefined && ms !== '') {
+    const formatted = fmtMs(ms);
+    if (formatted) return formatted;
+  }
+  return legacy ? legacyStamp(legacy) : '-';
+}
+
+function esc(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
 // ── WebSocket ────────────────────────────────────────────────
-let ws;
+let ws = null;
+let wsReconnectTimer = null;
+let wsReconnectDelay = 1000;
+const WS_MAX_DELAY = 10000;
+
+function scheduleReconnect() {
+  if (wsReconnectTimer) return;
+  const delay = wsReconnectDelay;
+  wsReconnectDelay = Math.min(wsReconnectDelay * 2, WS_MAX_DELAY);
+  wsReconnectTimer = setTimeout(() => {
+    wsReconnectTimer = null;
+    connect();
+  }, delay);
+}
+
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen  = () => {
-    document.getElementById('dot').classList.add('on');
-    document.getElementById('ws-lbl').textContent = 'live';
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const dot   = document.getElementById('dot');
+  const lbl   = document.getElementById('ws-lbl');
+  try {
+    ws = new WebSocket(`${proto}//${location.host}/ws`);
+  } catch (err) {
+    dot.classList.remove('on');
+    lbl.textContent = 'offline';
+    scheduleReconnect();
+    return;
+  }
+  ws.onopen = () => {
+    wsReconnectDelay = 1000;
+    dot.classList.add('on');
+    lbl.textContent = 'live';
   };
   ws.onclose = () => {
-    document.getElementById('dot').classList.remove('on');
-    document.getElementById('ws-lbl').textContent = 'reconnecting...';
-    setTimeout(connect, 3000);
+    dot.classList.remove('on');
+    lbl.textContent = 'reconnecting...';
+    scheduleReconnect();
+  };
+  ws.onerror = () => {
+    dot.classList.remove('on');
+    lbl.textContent = 'connection error';
+    try { ws.close(); } catch (_) {}
   };
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
-    if (msg.type === 'snapshot' && msg.stats) updateMiniStats(msg.stats);
+    let msg;
+    try {
+      msg = JSON.parse(e.data);
+    } catch (_) {
+      return;
+    }
+    if (msg && msg.type === 'snapshot' && (msg.quota || msg.stats)) updateMiniStats(msg);
   };
 }
 connect();
 
 // ── Mini stats ───────────────────────────────────────────────
-function updateMiniStats(d) {
-  if (allPeserta.length > 0) {
-    updateMiniStatsFromPeserta();
-    document.getElementById('m-tap').textContent = d.total_tap || 0;
-    return;
-  }
-  const reg   = d.total_registered || 0;
-  const entry = d.total_entry      || 0;
-  const belum = reg - entry;
+function updateMiniStats(msg) {
+  const q = msg.quota || {};
+  const s = msg.stats || {};
+  const reg   = Number(q.registered ?? s.total_registered ?? 0) || 0;
+  const entry = Number(q.entered ?? s.total_entry ?? 0) || 0;
+  const belum = Number(q.not_entered ?? Math.max(reg - entry, 0)) || 0;
+  const tap   = Number(s.total_tap ?? 0) || 0;
   const pct   = reg > 0 ? Math.round((entry / reg) * 100) : 0;
 
   document.getElementById('m-reg').textContent   = reg;
   document.getElementById('m-entry').textContent = entry;
   document.getElementById('m-belum').textContent = belum;
-  document.getElementById('m-tap').textContent   = d.total_tap || 0;
-  document.getElementById('m-pct').textContent   = `${pct}% kehadiran`;
-  document.getElementById('m-pct-bar').style.width = `${pct}%`;
-}
-
-function updateMiniStatsFromPeserta() {
-  const total = allPeserta.length;
-  const masuk = allPeserta.filter(p => p.last_entry && p.last_entry !== '-').length;
-  const belum = total - masuk;
-  const pct   = total > 0 ? Math.round((masuk / total) * 100) : 0;
-
-  document.getElementById('m-reg').textContent   = total;
-  document.getElementById('m-entry').textContent = masuk;
-  document.getElementById('m-belum').textContent = belum;
+  document.getElementById('m-tap').textContent   = tap;
   document.getElementById('m-pct').textContent   = `${pct}% kehadiran`;
   document.getElementById('m-pct-bar').style.width = `${pct}%`;
 }
@@ -475,9 +531,8 @@ async function loadPeserta() {
     const res  = await fetch('/api/register?limit=2000');
     allPeserta = await res.json();
     applyPesertaFilters();
-    updateMiniStatsFromPeserta();
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell" style="color:var(--deny)">Error: ${err.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell" style="color:var(--deny)">Error: ${esc(err.message)}</td></tr>`;
   }
 }
 
@@ -549,12 +604,16 @@ function renderPeserta(list) {
     const tokenLeft  = p.token_left !== undefined ? p.token_left : '?';
     const tokenMax   = p.token_max  !== undefined ? p.token_max  : '?';
     const tokenEmpty = parseInt(tokenLeft) <= 0;
+    const uidStr     = p.uid === null || p.uid === undefined ? '' : String(p.uid);
+    const nameStr    = p.name === null || p.name === undefined ? '' : String(p.name);
+    const lastEntryTs = hasEntered ? fmtPesertaStamp(p.last_entry_ms, p.last_entry) : '-';
+    const registeredTs = fmtPesertaStamp(p.registered_at_ms, p.registered_at);
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td class="uid">${p.uid || '-'}</td>
-      <td>${p.name || '-'}</td>
+      <td class="uid">${esc(uidStr || '-')}</td>
+      <td>${esc(nameStr || '-')}</td>
       <td style="color:${tokenEmpty ? 'var(--warn)' : 'var(--accent)'}">
-        ${tokenLeft}/${tokenMax}
+        ${esc(tokenLeft)}/${esc(tokenMax)}
         ${tokenEmpty ? '<span style="font-size:.5rem;color:var(--warn);margin-left:.3rem">HABIS</span>' : ''}
       </td>
       <td>
@@ -562,12 +621,12 @@ function renderPeserta(list) {
           ${hasEntered ? 'MASUK' : 'BELUM'}
         </span>
       </td>
-      <td style="color:var(--dim)">${hasEntered ? p.last_entry.replace('T',' ').slice(0,19) : '-'}</td>
-      <td style="color:var(--dim)">${(p.registered_at||'-').replace('T',' ').slice(0,19)}</td>
+      <td style="color:var(--dim)">${esc(lastEntryTs)}</td>
+      <td style="color:var(--dim)">${esc(registeredTs)}</td>
       <td style="text-align:right">
         <div style="display:flex;gap:.3rem;justify-content:flex-end">
-          ${!hasEntered || !tokenEmpty ? `<button class="btn sm" style="border-color:var(--info);color:var(--info)" onclick="openCheckin('${p.uid}','${(p.name||'').replace(/'/g,"\\'")}')">Check-In</button>` : ''}
-          <button class="btn danger sm" onclick="revokeUid('${p.uid}')">Revoke</button>
+          ${!hasEntered || !tokenEmpty ? `<button class="btn sm" style="border-color:var(--info);color:var(--info)" data-uid="${esc(uidStr)}" data-name="${esc(nameStr)}" onclick="openCheckin(this.dataset.uid,this.dataset.name)">Check-In</button>` : ''}
+          <button class="btn danger sm" data-uid="${esc(uidStr)}" onclick="revokeUid(this.dataset.uid)">Revoke</button>
         </div>
       </td>`;
     tbody.appendChild(tr);
@@ -605,8 +664,9 @@ async function submitCheckin() {
   btn.disabled    = true;
   errEl.style.display = 'none';
 
+  const uid = checkinUid;
   try {
-    const res  = await fetch(`/api/register/${checkinUid}/checkin`, {
+    const res  = await fetch(`/api/register/${encodeURIComponent(uid)}/checkin`, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({ gate_id: gate, reason }),
@@ -615,7 +675,7 @@ async function submitCheckin() {
     if (res.ok) {
       closeCheckin();
       await loadPeserta();
-      showToast(`✓ ${data.name || checkinUid} check-in manual di Gate ${gate}`, 'var(--accent)');
+      showToast(`✓ ${data.name || uid} check-in manual di Gate ${gate}`, 'var(--accent)');
     } else {
       errEl.textContent   = data.detail || 'Gagal check-in.';
       errEl.style.display = 'block';
@@ -638,7 +698,7 @@ document.getElementById('checkin-modal').addEventListener('click', function(e) {
 async function revokeUid(uid) {
   if (!confirm(`Revoke UID ${uid}?\nData peserta ini akan dihapus permanen.`)) return;
   try {
-    const res  = await fetch(`/api/register/${uid}`, { method: 'DELETE' });
+    const res  = await fetch(`/api/register/${encodeURIComponent(uid)}`, { method: 'DELETE' });
     const data = await res.json();
     if (res.ok) {
       showToast(`UID ${uid} berhasil di-revoke`, 'var(--accent)');
@@ -687,13 +747,13 @@ function exportPeserta() {
   for (const p of allPeserta) {
     const hasEntered = p.last_entry && p.last_entry !== '-';
     rows.push([
-      p.uid || '',
-      p.name || '',
-      p.token_left || '',
-      p.token_max  || '',
+      p.uid ?? '',
+      p.name ?? '',
+      p.token_left ?? '',
+      p.token_max  ?? '',
       hasEntered ? 'Masuk' : 'Belum',
-      hasEntered ? p.last_entry.replace('T',' ').slice(0,19) : '',
-      (p.registered_at||'').replace('T',' ').slice(0,19),
+      hasEntered ? fmtPesertaStamp(p.last_entry_ms, p.last_entry) : '',
+      fmtPesertaStamp(p.registered_at_ms, p.registered_at),
     ]);
   }
   downloadCsv(rows, `peserta_${dateStamp()}.csv`);
@@ -704,10 +764,8 @@ function exportLog() {
 }
 
 // ── Event Log ────────────────────────────────────────────────
-let logFilter = 'all';
-
 function setLogFilter(f, btn) {
-  logFilter = f;
+  currentLogFilter = f;
   document.querySelectorAll('.filter-btn[data-lf]').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   applyLogFilters();
@@ -716,10 +774,10 @@ function setLogFilter(f, btn) {
 function applyLogFilters() {
   const gateVal = document.getElementById('gate-filter').value;
   let list = allLog;
-  if (logFilter === 'allowed') list = list.filter(e => e.status === 'allowed' && !e.manual);
-  if (logFilter === 'denied')  list = list.filter(e => e.status !== 'allowed');
-  if (logFilter === 'manual')  list = list.filter(e => e.manual);
-  if (gateVal !== 'all')       list = list.filter(e => String(e.gate_id) === gateVal);
+  if (currentLogFilter === 'allowed') list = list.filter(e => e.status === 'allowed');
+  if (currentLogFilter === 'denied')  list = list.filter(e => typeof e.status === 'string' && e.status.indexOf('denied_') === 0);
+  if (currentLogFilter === 'manual')  list = list.filter(e => e.manual);
+  if (gateVal !== 'all')              list = list.filter(e => String(e.gate_id) === gateVal);
   renderLog(list);
 }
 
@@ -735,11 +793,11 @@ async function loadLog() {
     const sel     = document.getElementById('gate-filter');
     const current = sel.value;
     sel.innerHTML = '<option value="all">Semua Gate</option>' +
-      gates.map(g => `<option value="${g}"${current==g?' selected':''}>Gate ${g}</option>`).join('');
+      gates.map(g => `<option value="${esc(g)}"${String(current) === String(g) ? ' selected' : ''}>Gate ${esc(g)}</option>`).join('');
 
     applyLogFilters();
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell" style="color:var(--deny)">Error: ${err.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell" style="color:var(--deny)">Error: ${esc(err.message)}</td></tr>`;
   }
 }
 
@@ -754,30 +812,40 @@ function renderLog(list) {
   }
 
   const STATUS_MAP = {
-    'allowed':             ['MASUK',       'allowed'],
-    'denied_unregistered': ['TDK DAFTAR',  'denied_unregistered'],
-    'denied_token_empty':  ['TOKEN HABIS', 'denied_token_empty'],
+    'allowed':                ['MASUK',       'allowed'],
+    'denied_unregistered':    ['TDK DAFTAR',  'denied_unregistered'],
+    'denied_token_empty':     ['TOKEN HABIS', 'denied_token_empty'],
+    'denied_locked':          ['TERKUNCI',    'denied_locked'],
+    'denied_wrong_direction': ['ARAH SALAH',  'denied_wrong_direction'],
+    'duplicate':              ['RETRY',       'duplicate'],
+    'exit':                   ['KELUAR',      'exit'],
+    'exit_unknown':           ['KELUAR ASING', 'exit_unknown'],
   };
 
   tbody.innerHTML = '';
   for (const e of list) {
-    const [label, cls] = STATUS_MAP[e.status] || [e.status, 'allowed'];
-    const ts  = (e.server_timestamp || e.timestamp || '-').replace('T',' ').slice(0,19);
-    const tr  = document.createElement('tr');
+    const mapped = STATUS_MAP[e.status];
+    const label  = mapped ? mapped[0] : String(e.status || 'unknown');
+    const cls    = mapped ? mapped[1] : 'denied_unregistered';
+    const ts     = (e.ts_ms !== null && e.ts_ms !== undefined && e.ts_ms !== '')
+      ? (fmtMs(e.ts_ms) || '-')
+      : legacyStamp(e.server_timestamp || e.timestamp);
+    const tokenColor = e.status === 'allowed' ? 'var(--accent)' : 'var(--warn)';
+    const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
-        <span class="badge ${cls}">${label}</span>
+        <span class="badge ${cls}">${esc(label)}</span>
         ${e.manual ? '<span class="manual-badge">MANUAL</span>' : ''}
       </td>
-      <td>Gate ${e.gate_id}</td>
-      <td class="uid">${e.ktp_uid}</td>
-      <td style="color:var(--dim)">${e.name || '-'}</td>
-      <td style="color:${e.status==='allowed'?'var(--accent)':'var(--warn)'}">
-        ${e.token_left!==undefined?e.token_left:'-'}/${e.token_max!==undefined?e.token_max:'-'}
+      <td>Gate ${esc(e.gate_id)}</td>
+      <td class="uid">${esc(e.ktp_uid)}</td>
+      <td style="color:var(--dim)">${esc(e.name || '-')}</td>
+      <td style="color:${tokenColor}">
+        ${e.token_left !== undefined && e.token_left !== null ? esc(e.token_left) : '-'}/${e.token_max !== undefined && e.token_max !== null ? esc(e.token_max) : '-'}
       </td>
-      <td style="font-size:.65rem">${ts}</td>
+      <td style="font-size:.65rem">${esc(ts)}</td>
       <td style="color:${e.crc_valid?'var(--accent)':'var(--warn)'}">${e.crc_valid?'OK':'FAIL'}</td>
-      <td style="color:var(--info);font-size:.65rem">${e.manual ? (e.manual_reason||'-') : ''}</td>`;
+      <td style="color:var(--info);font-size:.65rem">${e.manual ? esc(e.manual_reason || '-') : ''}</td>`;
     tbody.appendChild(tr);
   }
 }
@@ -834,7 +902,7 @@ async function loadGateStatus() {
     if (!entries.length) { el.textContent = 'Tidak ada gate terdaftar.'; return; }
     el.innerHTML = entries.map(([g, s]) => `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:.4rem 0;border-bottom:1px solid var(--border)">
-        <span>${g.replace('_',' ')}</span>
+        <span>${esc(String(g).replace('_',' '))}</span>
         <span style="color:${s==='locked'?'var(--deny)':'var(--accent)'};font-weight:700;font-size:.6rem">
           ${s === 'locked' ? '🔒 LOCKED' : '✓ OPEN'}
         </span>
@@ -863,7 +931,8 @@ function downloadCsv(rows, filename) {
 }
 
 function dateStamp() {
-  return new Date().toISOString().slice(0,10).replace(/-/g,'');
+  const d = new Date();
+  return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
 }
 
 // ── Theme ─────────────────────────────────────────────────────
@@ -876,8 +945,8 @@ function setTheme(t) {
 function toggleTheme() {
   setTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light');
 }
-const savedTheme = localStorage.getItem('theme');
-if (savedTheme === 'light') setTheme('light');
+const savedTheme = localStorage.getItem('theme') || 'light';
+setTheme(savedTheme);
 
 // ── Init ──────────────────────────────────────────────────────
 loadPeserta();

@@ -25,6 +25,9 @@
       <button class="nav-item" data-view="v-gate">
         <svg class="ico" aria-hidden="true"><use href="#i-gate"/></svg> Gate
       </button>
+      <button class="nav-item" data-view="v-flow">
+        <svg class="ico" aria-hidden="true"><use href="#i-flow"/></svg> Alur RX / TX
+      </button>
       <button class="nav-item" data-view="v-keamanan">
         <svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg> Keamanan
         <span class="pill-num" id="nav-anom" hidden>0</span>
@@ -78,6 +81,7 @@
         <div class="hero-side">
           <div><span class="kpi-lbl">Sisa kuota</span><b id="hero-left">0</b></div>
           <div><span class="kpi-lbl">Total tap</span><b id="hero-tap">0</b></div>
+          <div><span class="kpi-lbl">Sudah keluar</span><b id="hero-out">0</b></div>
           <div><span class="kpi-lbl">Gate online</span><b><span id="hero-on">0</span>/<span id="hero-gt">0</span></b></div>
         </div>
       </div>
@@ -99,7 +103,7 @@
         <article class="card chart-card">
           <header class="card-head">
             <h2>Latensi Proses</h2>
-            <span class="muted">waktu Pi mengolah tap</span>
+            <span class="muted">rata-rata per gate</span>
           </header>
           <div class="legend">
             <span><i class="sw" style="background:var(--violet)"></i> Rata-rata</span>
@@ -179,6 +183,34 @@
       </div>
     </section>
 
+    <!-- ══ VIEW: Alur RX / TX (receiver & transmit) ══ -->
+    <section class="view" id="v-flow" hidden>
+      <div class="flow-stats" id="flow-stats"></div>
+
+      <article class="card table-card full">
+        <div class="table-tools">
+          <label class="search wide">
+            <svg class="ico sm" aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="q-flow" type="search" placeholder="Cari kartu, gate, tahap, atau pesan" aria-label="Cari di alur receiver dan transmit" autocomplete="off">
+          </label>
+          <div class="seg" id="flow-filter" role="tablist" aria-label="Filter alur">
+            <button class="seg-btn on" data-flow="all">Semua</button>
+            <button class="seg-btn" data-flow="tap">Tap</button>
+            <button class="seg-btn" data-flow="fail">Gagal</button>
+            <button class="seg-btn" data-flow="sys">Gateway &amp; sistem</button>
+          </div>
+          <span class="spacer"></span>
+          <span class="muted" id="flow-count">0 alur</span>
+          <button class="icon-btn" id="btn-flow-export" title="Unduh trace CSV" aria-label="Unduh trace CSV">
+            <svg class="ico sm" aria-hidden="true"><use href="#i-dl"/></svg>
+          </button>
+        </div>
+        <div class="flow-list" id="flow-list">
+          <p class="muted pad">Belum ada data receiver.</p>
+        </div>
+      </article>
+    </section>
+
     <!-- ══ VIEW: Log (penuh) ══ -->
     <section class="view" id="v-log" hidden>
       <article class="card table-card full">
@@ -229,6 +261,7 @@
   <symbol id="i-clock" viewBox="0 0 24 24"><path class="f" d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/><path class="l" d="M12 7v5.5l3.5 2"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><path class="f" d="M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/><path class="l" d="M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zm3 0V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-tap" viewBox="0 0 24 24"><path class="f" d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v6h1v-3A1.5 1.5 0 0 1 13 5.5a1.5 1.5 0 0 1 1.5 1.5v3h1V9a1.5 1.5 0 0 1 3 0v3h1v-1a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-2.5a6 6 0 0 1-4.8-2.4L5.4 15a1.7 1.7 0 0 1 2.6-2.1L9 14V4a1.5 1.5 0 0 1 1.5-1.5z"/><path class="l" d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v6h1v-3A1.5 1.5 0 0 1 13 5.5a1.5 1.5 0 0 1 1.5 1.5v3h1V9a1.5 1.5 0 0 1 3 0v3h1v-1a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-2.5a6 6 0 0 1-4.8-2.4L5.4 15a1.7 1.7 0 0 1 2.6-2.1L9 14V4a1.5 1.5 0 0 1 1.5-1.5z"/></symbol>
+  <symbol id="i-flow" viewBox="0 0 24 24"><path class="l" d="M4 7h11m0 0-3.5-3.5M15 7l-3.5 3.5M20 17H9m0 0 3.5-3.5M9 17l3.5 3.5"/></symbol>
 </defs></svg>
 
 <script src="/app.js"></script>

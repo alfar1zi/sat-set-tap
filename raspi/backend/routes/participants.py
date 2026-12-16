@@ -13,8 +13,19 @@ from fastapi.responses import StreamingResponse
 from datetime import datetime, timezone
 from backend.config import REDIS_HOST, REDIS_PORT, REDIS_PASS, TOKEN_DEFAULT
 from backend.services.redis_service import r
+from backend.services.gate_service import to_epoch_ms
 
 router = APIRouter(prefix="/api", tags=["participants"])
+
+
+def _ms_field(row: dict, ms_key: str, str_key: str):
+    v = row.get(ms_key)
+    try:
+        if v is not None and str(v) != "":
+            return int(v)
+    except Exception:
+        pass
+    return to_epoch_ms(row.get(str_key))
 
 
 @router.get("/register")
@@ -26,8 +37,13 @@ def api_register_list(limit: int = 200):
         data = r.hgetall(f"gate:registered:{uid}")
         if data:
             data["uid"] = uid
+            data["registered_at_ms"] = _ms_field(data, "registered_at_ms", "registered_at")
+            le = data.get("last_entry")
+            data["last_entry_ms"] = None if le in (None, "", "-") else _ms_field(data, "last_entry_ms", "last_entry")
+            lx = data.get("last_exit")
+            data["last_exit_ms"] = None if lx in (None, "", "-") else _ms_field(data, "last_exit_ms", "last_exit")
             result.append(data)
-    return sorted(result, key=lambda x: x.get("registered_at", ""), reverse=True)
+    return sorted(result, key=lambda x: (x.get("registered_at_ms") or 0), reverse=True)
 
 
 @router.delete("/register/{uid}")
@@ -45,9 +61,17 @@ def api_revoke_uid(uid: str):
     if not r.hexists(key, "uid"):
         raise HTTPException(404, "UID tidak ditemukan")
 
-    last_entry = r.hget(key, "last_entry")
+    data = r.hgetall(key)
+    last_entry = data.get("last_entry")
     if last_entry and last_entry != "-":
+        r.decr("gate:counter:unique_entry")
         r.decr("gate:counter:total_entry")
+    tok = str(data.get("token_max", "") or "").strip()
+    if tok:
+        try:
+            r.hincrby("gate:meta:token_max", tok, -1)
+        except Exception:
+            pass
 
     r.delete(key)
     r.delete(f"gate:event:{uid}")
@@ -82,7 +106,7 @@ async def api_import_uids(upload: UploadFile = File(...)):
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../receiver"))
     from redis_handler import GateRedis
     db     = GateRedis(host=REDIS_HOST, port=REDIS_PORT, password=REDIS_PASS)
-    result = db.import_uids(rows)
+    result = db.import_uids(rows, token_max=TOKEN_DEFAULT)
     result["filename"] = upload.filename
     return result
 
@@ -122,37 +146,60 @@ def api_manual_checkin(uid: str, body: dict):
     """
     Manual Check-In oleh panitia dari Data View.
     Mencatat gate_id dan alasan di log supaya bisa diaudit.
+    Token dikurangi secara atomik (WATCH/MULTI) supaya tidak balapan
+    dengan tap receiver di gate.
     """
+    from redis.exceptions import WatchError
+
     uid      = uid.upper()
     gate_id  = int(body.get("gate_id", 0))
     reason   = str(body.get("reason", "manual check-in"))[:100]
-    now      = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    ms       = int(datetime.now().timestamp() * 1000)
+    dt       = datetime.fromtimestamp(ms / 1000)
+    now      = dt.strftime("%Y-%m-%dT%H:%M:%S")
+    now_ms_iso = dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ms % 1000:03d}"
 
     key = f"gate:registered:{uid}"
-    if not r.hexists(key, "uid"):
-        raise HTTPException(404, "UID tidak ditemukan")
+    done = None
+    for _ in range(20):
+        with r.pipeline() as pipe:
+            try:
+                pipe.watch(key)
+                data = pipe.hgetall(key)
+                if not data or not data.get("uid"):
+                    pipe.unwatch()
+                    raise HTTPException(404, "UID tidak ditemukan")
+                token_left = int(data.get("token_left", 0))
+                token_max  = int(data.get("token_max",  TOKEN_DEFAULT))
+                if token_left <= 0:
+                    pipe.unwatch()
+                    raise HTTPException(400, "Token peserta sudah habis")
+                new_token = token_left - 1
+                is_first  = data.get("last_entry", "-") in ("-", "", None)
+                pipe.multi()
+                pipe.hset(key, mapping={
+                    "last_entry": now,
+                    "last_entry_ms": ms,
+                    "token_left": new_token,
+                })
+                if is_first:
+                    pipe.incr("gate:counter:unique_entry")
+                pipe.incr("gate:counter:total_entry")
+                pipe.execute()
+                done = (data, new_token, token_max)
+                break
+            except WatchError:
+                continue
+    if done is None:
+        raise HTTPException(409, "Gagal mengurangi token, coba lagi")
+    data, new_token, token_max = done
 
-    data       = r.hgetall(key)
-    token_left = int(data.get("token_left", 0))
-    token_max  = int(data.get("token_max",  TOKEN_DEFAULT))
-
-    if token_left <= 0:
-        raise HTTPException(400, "Token peserta sudah habis")
-
-    new_token = token_left - 1
-    is_first  = data.get("last_entry", "-") == "-"
-
-    # Update registrasi
-    r.hset(key, "last_entry",  now)
-    r.hset(key, "token_left",  new_token)
-
-    # Update counter O(1)
-    if is_first:
-        r.incr("gate:counter:total_entry")
-
-    # Tulis ke gate:log dengan flag manual
+    # Tulis ke gate:log dengan flag manual (schema sama dengan receiver)
     log_entry = {
-        "server_timestamp": now,
+        "command":          "MANUAL",
+        "timestamp":        now_ms_iso,
+        "ts_ms":            ms,
+        "server_timestamp": now_ms_iso,
         "gate_id":          gate_id,
         "ktp_uid":          uid,
         "status":           "allowed",
@@ -164,11 +211,13 @@ def api_manual_checkin(uid: str, body: dict):
         "manual_reason":    reason,
         "rssi":             0,
     }
-    r.lpush("gate:log", json.dumps(log_entry))
-
-    # Update stats gate
-    r.hincrby(f"gate:stats:{gate_id}", "total_tap", 1)
-    r.hset(f"gate:stats:{gate_id}", "last_seen", now)
+    pipe = r.pipeline()
+    pipe.lpush("gate:log", json.dumps(log_entry))
+    pipe.ltrim("gate:log", 0, 999)
+    pipe.hincrby(f"gate:stats:{gate_id}", "total_tap", 1)
+    pipe.hset(f"gate:stats:{gate_id}", mapping={"last_seen": now, "last_seen_ms": ms})
+    pipe.sadd("gate:index", str(gate_id))
+    pipe.execute()
 
     return {
         "status":     "allowed",

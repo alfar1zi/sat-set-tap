@@ -69,10 +69,8 @@ async def broadcast_loop():
                 payload = {"type": "snapshot"}
                 payload.update(gate_service.get_snapshot())
                 payload["anomaly"] = detector.get_summary()
-                payload["log"] = [
-                    json.loads(e)
-                    for e in r.lrange("gate:log", 0, 49)
-                ]
+                payload["log"] = gate_service.get_log_entries(100)
+                # get_snapshot sudah menyertakan "trace" (150 entri terbaru).
                 await manager.broadcast(payload)
         except Exception as e:
             # Jangan crash background task karena satu error

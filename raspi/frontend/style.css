@@ -33,6 +33,20 @@
   --shadow:0 1px 2px rgba(16,18,25,.04), 0 1px 12px rgba(16,18,25,.04);
   --font:"Instrument Sans","Helvetica Neue",-apple-system,"Segoe UI",Roboto,sans-serif;
   --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+
+  /* alias palet lama — dipakai halaman Data View (data.html) */
+  --surface:var(--bg);
+  --border:var(--line);
+  --accent:var(--green);
+  --deny:var(--rose);
+  --warn:#c07d09;
+  --dim:var(--ink-3);
+  --muted:var(--ink-3);
+  --info:var(--violet);
+  --text:var(--ink);
+  --tog-abg:var(--bg-nav);
+  --badge-dbg:var(--rose-soft);
+  --badge-wbg:var(--amber-soft);
 }
 
 *,*::before,*::after{box-sizing:border-box}
@@ -220,7 +234,7 @@ ul{padding:0;list-style:none}
 
 /* ── tiga chart ── */
 .chart-grid{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
   gap:14px;margin-bottom:14px;
 }
 .legend{display:flex;gap:14px;font-size:11.5px;color:var(--ink-2);margin-bottom:6px}
@@ -381,7 +395,17 @@ ul{padding:0;list-style:none}
 }
 @media (max-width:980px){
   .shell{grid-template-columns:1fr}
-  .side{display:none}
+  .side{
+    position:sticky;top:0;z-index:30;height:auto;
+    flex-direction:row;align-items:center;gap:8px;
+    border-right:0;border-bottom:1px solid var(--line);
+    padding:8px 12px;overflow-x:auto;
+  }
+  .side-brand{padding:0 8px 0 0;flex:none}
+  .side-nav{display:flex;gap:4px;flex:1;overflow-x:auto}
+  .side-group{display:none}
+  .nav-item{white-space:nowrap;width:auto;flex:none}
+  .side-foot{margin-top:0;border-top:0;padding:0 4px;flex:none}
   .chart-grid,.two-col{grid-template-columns:1fr}
   .main{padding:0 16px 32px}
   .search{min-width:0;flex:1}
@@ -415,10 +439,56 @@ ul{padding:0;list-style:none}
 }
 .hero-bar span{display:block;height:100%;width:0;border-radius:4px;background:var(--green);transition:width .35s ease}
 .hero-side{
-  grid-area:side;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;
+  grid-area:side;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;
   border-left:1px solid var(--line);padding-left:24px;
 }
 .hero-side b{display:block;font-size:20px;font-weight:600;letter-spacing:-.03em}
+
+/* ── alur RX / TX ── */
+.flow-stats{
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:14px;
+}
+.flow-stat{
+  border:1px solid var(--line);border-radius:var(--r);background:var(--bg);
+  padding:10px 13px;box-shadow:var(--shadow);
+}
+.flow-stat b{display:block;font-family:var(--mono);font-size:19px;font-weight:600;letter-spacing:-.02em}
+.flow-stat b.ok{color:#16744f}
+.flow-stat b.warn{color:#c8303f}
+.flow-stat b.neutral{color:var(--ink)}
+.flow-list{max-height:64vh;overflow:auto}
+.flow-item{
+  border-bottom:1px solid var(--line);padding:10px 16px;
+}
+.flow-item:last-child{border-bottom:0}
+.flow-item.is-fail{background:#fffafa}
+.flow-head{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  font-size:12.5px;margin-bottom:6px;
+}
+.flow-time{color:var(--ink-2);font-size:12px}
+.flow-gate{color:var(--ink-2)}
+.flow-msg{color:var(--ink-3);font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46%}
+.flow-stages{display:flex;flex-direction:column;gap:3px;padding-left:2px}
+.flow-stage{
+  display:grid;grid-template-columns:74px 96px minmax(0,1fr);gap:8px;align-items:baseline;
+  font-size:11.5px;color:var(--ink-2);
+}
+.flow-stage .mono{font-size:11px;color:var(--ink-3)}
+.flow-detail{
+  font-family:var(--mono);font-size:11px;color:var(--ink-2);
+  overflow-wrap:anywhere;
+}
+.stage-chip{
+  display:inline-flex;align-items:center;justify-content:center;
+  height:18px;padding:0 5px;border-radius:4px;
+  font-family:var(--mono);font-size:9.5px;font-weight:600;letter-spacing:.03em;
+  background:var(--bg-nav);color:var(--ink-2);
+}
+.stage-chip.ok{background:var(--green-soft);color:#16744f}
+.stage-chip.no{background:var(--rose-soft);color:#c8303f}
+.flow-stage:has(.stage-chip.no) .flow-detail{color:#a52a38}
+.anom-item{flex-wrap:wrap}
 
 /* ── tooltip chart ── */
 .tip{
@@ -460,5 +530,8 @@ ul{padding:0;list-style:none}
   .top{flex-wrap:wrap}
   .table-tools{flex-wrap:wrap}
   .hero{grid-template-columns:1fr;grid-template-areas:"main" "bar" "side"}
-  .hero-side{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px}
+  .hero-side{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px;grid-template-columns:repeat(2,1fr)}
+  .flow-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .flow-stage{grid-template-columns:64px 88px minmax(0,1fr)}
+  .flow-msg{max-width:100%}
 }

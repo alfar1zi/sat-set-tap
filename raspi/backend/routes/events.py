@@ -26,13 +26,22 @@ def api_flush():
 @router.delete("/flush-event")
 def api_flush_event():
     """Flush event log saja, data registrasi peserta tetap."""
-    for key in ["gate:log", "gate:uid:seen"]:
-        r.delete(key)
-    for key in list(r.scan_iter("gate:stats:*")) + list(r.scan_iter("gate:event:*")):
-        r.delete(key)
-    r.delete("gate:counter:total_entry")
-    for uid in r.smembers("gate:registered:all"):
-        r.hset(f"gate:registered:{uid}", "last_entry", "-")
+    pipe = r.pipeline()
+    pipe.delete("gate:log", "gate:uid:seen", "gate:trace")
+    pipe.delete("gate:counter:total_entry", "gate:counter:unique_entry",
+                "gate:counter:total_exit")
+    for pattern in ("gate:stats:*", "gate:event:*", "gate:latency:*",
+                    "gate:air-latency:*", "gate:dedup:*"):
+        for key in r.scan_iter(pattern):
+            pipe.delete(key)
+    pipe.execute()
+    uids = list(r.smembers("gate:registered:all"))
+    if uids:
+        p2 = r.pipeline()
+        for uid in uids:
+            p2.hset(f"gate:registered:{uid}", mapping={"last_entry": "-"})
+            p2.hdel(f"gate:registered:{uid}", "last_entry_ms")
+        p2.execute()
     return {"status": "event flushed"}
 
 

@@ -45,9 +45,73 @@ STATUS_ICON = {
     "duplicate":           "↺ RETRY   ",
 }
 
-# Queue untuk response yang perlu dikirim balik ke gateway
+# Queue untuk response yang perlu dikirim balik ke gateway.
+# Item berupa dict: {"line": "RESP:...", "trace_id": ..., "gate_id": ...,
+#                    "ktp_uid": ..., "command": ...} supaya TX bisa
+# dikorelasikan ke alur tap asalnya di gate:trace.
 response_queue = queue.Queue()
 detector = None
+
+
+def _trace(db, stage: str, ts_ms: int = None, **fields):
+    """Tulis satu tahap alur ke Redis (aman kalau db None / Redis error)."""
+    if db is None:
+        return None
+    try:
+        return db.trace(stage, ts_ms=ts_ms, **fields)
+    except Exception:
+        return None
+
+
+_recent_trace = {}   # (gate_id, uid) -> (trace_id, monotonic ts)
+_recent_trace_lock = threading.Lock()
+
+
+def _remember_trace(trace_id: str, gate_id: int, ktp_uid: str):
+    with _recent_trace_lock:
+        _recent_trace[(gate_id, ktp_uid)] = (trace_id, time.time())
+        if len(_recent_trace) > 256:
+            cutoff = time.time() - 10
+            for k in [k for k, v in _recent_trace.items() if v[1] < cutoff]:
+                _recent_trace.pop(k, None)
+
+
+def _lookup_trace(gate_id: int, ktp_uid: str):
+    with _recent_trace_lock:
+        item = _recent_trace.get((gate_id, ktp_uid))
+        if item and time.time() - item[1] <= 5:
+            return item[0]
+    return None
+
+
+def _gw_fields(raw_line: str) -> dict:
+    """Ambil gate/uid/cmd/hop dari baris debug gateway bila ada."""
+    import re
+    out = {}
+    m = re.search(r"gate:(\d+)", raw_line)
+    if m:
+        out["gate_id"] = int(m.group(1))
+    m = re.search(r"uid:([0-9A-Fa-f]{8})", raw_line)
+    if m:
+        out["ktp_uid"] = m.group(1).upper()
+    m = re.search(r"cmd:(0x[0-9A-Fa-f]+)", raw_line)
+    if m:
+        out["command"] = m.group(1)
+    m = re.search(r"hop:(\d+)", raw_line)
+    if m:
+        out["hop"] = int(m.group(1))
+    # Baris [DBG] RESP / teks berisi hex 24 char: ambil gate/uid dari paket.
+    if "gate_id" not in out:
+        m = re.search(r"([0-9A-Fa-f]{24})", raw_line)
+        if m:
+            try:
+                p = parse_hex_packet(m.group(1).upper())
+                out.setdefault("gate_id", p.gate_id)
+                out.setdefault("ktp_uid", p.ktp_uid)
+                out.setdefault("command", p.command_label)
+            except Exception:
+                pass
+    return out
 
 _rawlog_f = None
 def _rawlog(s):
@@ -65,29 +129,56 @@ def send_response_worker(ser_holder):
     Thread terpisah khusus untuk kirim response ke Serial.
     Semua response masuk ke queue dulu, dikirim satu per satu.
     Tidak akan bentrok dengan thread baca Serial.
+
+    Setiap penulisan dicatat ke gate:trace (stage TX) supaya dashboard
+    bisa menampilkan apakah balasan benar-benar terkirim ke gateway.
     """
     while True:
         try:
-            line = response_queue.get(timeout=1)
-            if line is None:  # signal stop
+            item = response_queue.get(timeout=1)
+            if item is None:  # signal stop
                 break
-            s = ser_holder["ser"] if isinstance(ser_holder, dict) else ser_holder
-            s.write(line.encode("ascii"))
-            s.flush()
-            _rawlog(f"{time.time():.3f} TXRESP {line.strip()}")
-            log.debug(f"Serial TX: {line.strip()}")
+            if isinstance(item, dict):
+                line     = item.get("line", "")
+                trace_id = item.get("trace_id")
+                gate_id  = item.get("gate_id")
+                ktp_uid  = item.get("ktp_uid")
+                command  = item.get("command")
+                stage    = item.get("stage", "TX")
+            else:
+                line, trace_id, gate_id, ktp_uid, command, stage = item, None, None, None, None, "TX"
+            s    = ser_holder["ser"] if isinstance(ser_holder, dict) else ser_holder
+            db   = ser_holder.get("db") if isinstance(ser_holder, dict) else None
+            t_ms = int(time.time() * 1000)
+            try:
+                s.write(line.encode("ascii"))
+                s.flush()
+                _rawlog(f"{time.time():.3f} TXRESP {line.strip()}")
+                log.debug(f"Serial TX: {line.strip()}")
+                _trace(db, stage, ts_ms=t_ms, trace_id=trace_id, gate_id=gate_id,
+                       ktp_uid=ktp_uid, command=command, tx_line=line.strip(),
+                       tx_ok=True)
+            except Exception as e:
+                log.error(f"Serial write error: {e}")
+                _trace(db, stage, ts_ms=t_ms, trace_id=trace_id, gate_id=gate_id,
+                       ktp_uid=ktp_uid, command=command, tx_line=line.strip(),
+                       tx_ok=False, error=str(e))
         except queue.Empty:
             continue
         except Exception as e:
             log.error(f"Serial write error: {e}")
 
 
-def send_response(command: Command, gate_id: int, ktp_uid: str):
+def send_response(command: Command, gate_id: int, ktp_uid: str,
+                  trace_id: str = None):
     """Masukkan response ke queue — non-blocking."""
     try:
         hex_pkt = build_hex_packet(command, gate_id, ktp_uid)
         line    = f"RESP:{hex_pkt}\n"
-        response_queue.put(line)
+        response_queue.put({
+            "line": line, "trace_id": trace_id, "gate_id": gate_id,
+            "ktp_uid": ktp_uid, "command": command.name.replace("RESPONSE_", "RESP_"),
+        })
         log.info(f"→ QUEUE {command.name} | Gate {gate_id} | UID: {ktp_uid}")
     except Exception as e:
         log.error(f"Gagal queue response: {e}")
@@ -142,13 +233,25 @@ def air_latency_ms(gate_id: int, packet_ts: int, received_at: float) -> int:
     return max(latency, 0)
 
 
-def handle_packet(hex_str: str, rssi: int, db: GateRedis):
+def handle_packet(hex_str: str, rssi: int, db: GateRedis, rx_ms: int = None):
     received_at = time.time()
+    rx_ms = int(received_at * 1000) if rx_ms is None else int(rx_ms)
     try:
         packet = parse_hex_packet(hex_str)
     except ValueError as e:
         log.error(f"✗ PARSE/CRC ERR | '{hex_str}' | {e}")
+        _trace(db, "RX", ts_ms=rx_ms, ok=False, error=str(e), raw_hex=hex_str,
+               rssi=rssi, message=f"PARSE/CRC ERR: {e}")
         return
+
+    trace_id = f"{packet.gate_id}-{packet.ktp_uid}-{packet.timestamp}-{rx_ms}"
+    _remember_trace(trace_id, packet.gate_id, packet.ktp_uid)
+    base_tr = {
+        "trace_id": trace_id, "gate_id": packet.gate_id,
+        "ktp_uid": packet.ktp_uid, "packet_ts": packet.timestamp,
+        "command": packet.command_label, "hop": packet.hop_count,
+        "rssi": rssi, "raw_hex": packet.raw_hex,
+    }
 
     if packet.command == Command.HEARTBEAT:
         air_ms = air_latency_ms(packet.gate_id, packet.timestamp, received_at)
@@ -158,6 +261,8 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
         reader_fail = int(packet.reader_fail or 0)
         db.store_heartbeat(packet.gate_id, rssi=rssi,
                            gate_uptime=packet.timestamp, reader_fail=reader_fail)
+        _trace(db, "HEARTBEAT", ts_ms=rx_ms, ok=True, reader_fail=reader_fail,
+               locked=int(packet.ktp_uid[2:4], 16) != 0, **base_tr)
         log.debug(f"❤️ HEARTBEAT | Gate {packet.gate_id} | RSSI: {rssi}")
         # Heartbeat membawa status lock gate di byte ke-4 paket, yang
         # terparse sebagai byte kedua ktp_uid (layout heartbeat:
@@ -183,6 +288,7 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
     # berubah, supaya salah pasang firmware tidak diam-diam menambah
     # hitungan masuk lewat gerbang keluar.
     role = GATE_ROLE.get(packet.gate_id)
+    _trace(db, "RX", ts_ms=rx_ms, ok=True, **base_tr)
 
     if packet.command == Command.EXIT_REQUEST and role == "entry":
         log.warning(
@@ -190,7 +296,11 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
             f"tetapi mengirim EXIT_REQUEST | UID: {packet.ktp_uid}"
         )
         db.log_wrong_direction(packet, rssi=rssi)
-        send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid)
+        _trace(db, "DECISION", ts_ms=int(time.time() * 1000), trace_id=trace_id,
+               gate_id=packet.gate_id, ktp_uid=packet.ktp_uid,
+               status="denied_wrong_direction", outcome="denied",
+               message="Gate masuk mengirim EXIT_REQUEST", rssi=rssi)
+        send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid, trace_id)
         return
 
     if packet.command == Command.TAP_REQUEST and role == "exit":
@@ -199,7 +309,11 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
             f"tetapi mengirim TAP_REQUEST | UID: {packet.ktp_uid}"
         )
         db.log_wrong_direction(packet, rssi=rssi)
-        send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid)
+        _trace(db, "DECISION", ts_ms=int(time.time() * 1000), trace_id=trace_id,
+               gate_id=packet.gate_id, ktp_uid=packet.ktp_uid,
+               status="denied_wrong_direction", outcome="denied",
+               message="Gate keluar mengirim TAP_REQUEST", rssi=rssi)
+        send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid, trace_id)
         return
 
     # ── Gate keluar ──────────────────────────────────────────
@@ -210,12 +324,19 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
         hasil = db.store_exit(packet, rssi=rssi)
         latency_ms = int((time.time() - received_at) * 1000)
         db.store_latency(packet.gate_id, latency_ms)
+        st = hasil.get("status", "exit")
+        outcome = "retry" if st == "duplicate" else "exit"
+        _trace(db, "DECISION", ts_ms=int(time.time() * 1000), trace_id=trace_id,
+               gate_id=packet.gate_id, ktp_uid=packet.ktp_uid,
+               status=st, original_status=hasil.get("original_status"),
+               outcome=outcome, message=hasil.get("message", ""),
+               latency_ms=latency_ms, rssi=rssi)
         log.info(
             f"↩ KELUAR | Gate {packet.gate_id:>3} "
             f"| UID: {packet.ktp_uid} | {hasil.get('message','')} "
             f"| RSSI: {rssi}"
         )
-        send_response(Command.RESPONSE_OK, packet.gate_id, packet.ktp_uid)
+        send_response(Command.RESPONSE_OK, packet.gate_id, packet.ktp_uid, trace_id)
         return
 
     if packet.command != Command.TAP_REQUEST:
@@ -227,7 +348,11 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
         # sehingga lockdown tidak terlihat sama sekali di dashboard.
         log.warning(f"BLOCKED | Gate {packet.gate_id} lockdown | UID: {packet.ktp_uid}")
         db.log_locked_tap(packet, rssi=rssi)
-        send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid)
+        _trace(db, "DECISION", ts_ms=int(time.time() * 1000), trace_id=trace_id,
+               gate_id=packet.gate_id, ktp_uid=packet.ktp_uid,
+               status="denied_locked", outcome="denied",
+               message="Gate sedang terkunci", rssi=rssi)
+        send_response(Command.RESPONSE_DENY, packet.gate_id, packet.ktp_uid, trace_id)
         return
 
     result = db.store_tap(packet, rssi=rssi)
@@ -262,7 +387,14 @@ def handle_packet(hex_str: str, rssi: int, db: GateRedis):
     # membuka kalau tap aslinya ALLOW — bukan berubah jadi DENY.
     allowed = effective == "allowed"
     cmd     = Command.RESPONSE_OK if allowed else Command.RESPONSE_DENY
-    send_response(cmd, packet.gate_id, packet.ktp_uid)
+    outcome = "retry" if result["status"] == "duplicate" else ("allowed" if allowed else "denied")
+    _trace(db, "DECISION", ts_ms=int(time.time() * 1000), trace_id=trace_id,
+           gate_id=packet.gate_id, ktp_uid=packet.ktp_uid,
+           status=result["status"], original_status=result.get("original_status"),
+           outcome=outcome, message=result.get("message", ""),
+           token_left=result.get("token_left"), token_max=result.get("token_max"),
+           latency_ms=latency_ms, rssi=rssi)
+    send_response(cmd, packet.gate_id, packet.ktp_uid, trace_id)
 
 
 def _send_lockdown_cmd(gate_id: int, lock: bool, repeat: int = 3):
@@ -277,7 +409,11 @@ def _send_lockdown_cmd(gate_id: int, lock: bool, repeat: int = 3):
     cmd     = Command.LOCKDOWN if lock else Command.UNLOCK
     hex_pkt = build_hex_packet(cmd, gate_id, "00000000")
     for _ in range(repeat):
-        response_queue.put(f"RESP:{hex_pkt}\n")
+        response_queue.put({
+            "line": f"RESP:{hex_pkt}\n", "trace_id": None,
+            "gate_id": gate_id, "ktp_uid": "00000000", "command": cmd.name,
+            "stage": "TX_CMD",
+        })
     action  = "🔒 LOCKDOWN" if lock else "🔓 UNLOCK"
     log.warning(f"{action} | Gate {gate_id} x{repeat}")
 
@@ -319,7 +455,7 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
     log.info("Serial OK — menunggu data...\n")
 
     # Holder agar writer thread selalu memakai fd terbaru setelah reopen
-    ser_holder = {"ser": ser}
+    ser_holder = {"ser": ser, "db": db}
 
     def _reopen():
         nonlocal ser
@@ -329,6 +465,7 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
         ser = serial.Serial(port, baudrate, timeout=2)
         ser_holder["ser"] = ser
         log.info("Serial dibuka ulang — menunggu data...")
+        _trace(db, "SERIAL", ok=True, message="Serial dibuka ulang")
 
     # Start response writer thread
     writer = threading.Thread(target=send_response_worker, args=(ser_holder,), daemon=True)
@@ -361,9 +498,24 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
             _last_read_t = _now
             line = raw.decode("ascii", errors="ignore").strip()
             if not line: continue
+            rx_ms = int(_now * 1000)
             _rawlog(f"{time.time():.3f} RX {line}")
             if line.startswith("#"):
                 log.debug(f"GW: {line[1:].strip()}")
+                gw = _gw_fields(line)
+                gid, uid = gw.pop("gate_id", None), gw.pop("ktp_uid", None)
+                hb = bool(uid and gid is not None
+                          and uid.endswith("0000")
+                          and int(uid[:2], 16) == gid)
+                if hb:
+                    gw["command"] = "HEARTBEAT"
+                # Jangan banjiri gate:trace dengan log gateway non-tap
+                # (drop CRC acak, dsb) kecuali relevan ke alur tap.
+                if (not hb) and gid is None and uid is None and gw.get("command") is None:
+                    continue
+                _trace(db, "GATEWAY", ts_ms=rx_ms, trace_id=_lookup_trace(gid, uid),
+                       gate_id=gid, ktp_uid=uid, heartbeat=hb or None,
+                       raw_line=line, ok=True, message=line[1:].strip(), **gw)
                 continue
 
             # Handle LATENCY line dari gate node
@@ -385,10 +537,14 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
                 # Proses di thread baru agar tidak block pembacaan Serial
                 t = threading.Thread(
                     target=handle_packet,
-                    args=(hex_str, rssi, db),
+                    args=(hex_str, rssi, db, rx_ms),
                     daemon=True
                 )
                 t.start()
+            elif line.startswith("DATA:"):
+                _trace(db, "RX", ts_ms=rx_ms, ok=False,
+                       error="Format DATA tidak valid", raw_line=line,
+                       message=f"DATA line rusak: {line[:80]}")
 
         except KeyboardInterrupt:
             log.info("Receiver berhenti.")
@@ -396,10 +552,13 @@ def run_serial(db: GateRedis, port: str, baudrate=115200):
             break
         except Exception as e:
             log.error(f"Serial error: {e}")
+            _trace(db, "SERIAL", ok=False, error=str(e), message=f"Serial error: {e}")
             try:
                 _reopen()
             except Exception as e2:
                 log.error(f"Reopen gagal: {e2}")
+                _trace(db, "SERIAL", ok=False, error=str(e2),
+                       message=f"Reopen gagal: {e2}")
                 time.sleep(2)
 
 

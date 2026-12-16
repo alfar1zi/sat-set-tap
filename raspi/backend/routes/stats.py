@@ -47,4 +47,11 @@ def api_quota():
 
 @router.get("/log")
 def api_log(limit: int = 100):
-    return [json.loads(e) for e in r.lrange("gate:log", 0, limit - 1)]
+    """Log keputusan tap (gate:log) dengan ts_ms kanonik."""
+    return gate_service.get_log_entries(limit)
+
+
+@router.get("/trace")
+def api_trace(limit: int = 200):
+    """Log alur receiver/transmit (RX, DECISION, TX, GATEWAY, SERIAL)."""
+    return gate_service.get_trace(limit)
