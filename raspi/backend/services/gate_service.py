@@ -383,23 +383,35 @@ def get_trace(limit: int = 200) -> list:
 def get_analytics() -> dict:
     """
     Data untuk chart tap per menit, per gate.
-    Ambil 1000 entri terakhir dari gate:log dan kelompokkan per menit.
+
+    Window selalu 30 menit terakhir (menit berjalan, termasuk bucket kosong)
+    supaya chart benar-benar mewakili 30 menit terakhir dan sumbu waktu
+    berurutan — bukan hanya menit yang kebetulan punya event (yang bisa
+    melompati berjam-jam/hari pada log lama).
 
     Bucket memakai epoch-ms (menit UTC) sehingga tidak bergantung timezone;
     `labels_ms` dipakai frontend untuk memformat HH:MM di timezone device.
     """
+    window_min = 30
+    now_ms = int(time.time() * 1000)
+    end_min = (now_ms // 60000) * 60000
+    signed = [end_min - (window_min - 1 - i) * 60000 for i in range(window_min)]
+    bucket_index = {m: i for i, m in enumerate(signed)}
+
     entries  = r.lrange("gate:log", 0, 999)
     keys = ("allowed", "denied", "retry", "exit")
-    per_all  = defaultdict(lambda: {k: 0 for k in keys})
-    per_gate = defaultdict(lambda: defaultdict(lambda: {k: 0 for k in keys}))
+    counts_all = {k: [0] * window_min for k in keys}
+    per_gate = defaultdict(lambda: {k: [0] * window_min for k in keys})
 
     for raw in entries:
         try:
             e      = json.loads(raw)
             ms     = entry_ts_ms(e)
-            if ms is None:
+            if ms is None or ms < signed[0] or ms >= end_min + 60000:
                 continue
-            minute = (ms // 60000) * 60000
+            idx    = bucket_index.get((int(ms) // 60000) * 60000)
+            if idx is None:
+                continue
             status = e.get("status", "")
             gate_id = str(e.get("gate_id", "all"))
             # duplicate = paket retry yang keputusannya sudah pernah diputar.
@@ -414,26 +426,23 @@ def get_analytics() -> dict:
                 key = "denied"
             else:
                 continue
-            per_all[minute][key]           += 1
-            per_gate[gate_id][minute][key] += 1
+            counts_all[key][idx]       += 1
+            per_gate[gate_id][key][idx] += 1
         except Exception:
             continue
 
-    signed = sorted(per_all.keys())[-30:]
     labels = [datetime.fromtimestamp(m / 1000).strftime("%Y-%m-%d %H:%M") for m in signed]
-    gates_data = {}
-    for gid, minutes in per_gate.items():
-        gates_data[f"gate_{gid}"] = {
-            k: [minutes.get(m, {}).get(k, 0) for m in signed] for k in keys
-        }
+    gates_data = {f"gate_{gid}": {k: counts for k, counts in data.items()}
+                  for gid, data in per_gate.items()}
 
     return {
+        "window_min":  window_min,
         "labels":      labels,
         "labels_ms":   signed,
-        "all_allowed": [per_all[m]["allowed"] for m in signed],
-        "all_denied":  [per_all[m]["denied"]  for m in signed],
-        "all_retry":   [per_all[m]["retry"]   for m in signed],
-        "all_exit":    [per_all[m]["exit"]    for m in signed],
+        "all_allowed": counts_all["allowed"],
+        "all_denied":  counts_all["denied"],
+        "all_retry":   counts_all["retry"],
+        "all_exit":    counts_all["exit"],
         "gates":       gates_data,
     }
 

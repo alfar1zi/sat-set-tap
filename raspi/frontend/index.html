@@ -3,179 +3,220 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Sat Set Tap · Dashboard Acara</title>
-<link rel="stylesheet" href="/fonts.css">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/fonts.css?v=5">
+<link rel="stylesheet" href="/style.css?v=5">
 </head>
 <body>
-<div class="shell">
+<div class="app">
 
-  <!-- ── sidebar: satu-satunya navigasi ── -->
-  <aside class="side">
-    <div class="side-brand">
-      <span class="brand-mark">S</span>
-      <span class="brand-text">Sat Set Tap</span>
-    </div>
+  <!-- ── top bar: satu-satunya navigasi ── -->
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Sat Set Tap">
+      <span class="brand-mark"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-single-tap-gesture"/></svg></span>
+      <span class="brand-name">Sat Set Tap</span>
+    </a>
 
-    <nav class="side-nav" aria-label="Navigasi utama">
-      <p class="side-group">Acara</p>
-      <button class="nav-item is-active" data-view="v-ringkasan" aria-current="page">
-        <svg class="ico" aria-hidden="true"><use href="#i-dash"/></svg> Ringkasan
+    <nav class="nav" aria-label="Navigasi utama">
+      <button class="nav-item is-active" type="button" data-view="v-ringkasan" aria-current="page">
+        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-dashboard"/></svg> Ringkasan
       </button>
-      <button class="nav-item" data-view="v-gate">
-        <svg class="ico" aria-hidden="true"><use href="#i-gate"/></svg> Gate
+      <button class="nav-item" type="button" data-view="v-gate">
+        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-card-reader"/></svg> Gate
       </button>
-      <button class="nav-item" data-view="v-flow">
-        <svg class="ico" aria-hidden="true"><use href="#i-flow"/></svg> Alur RX / TX
+      <button class="nav-item" type="button" data-view="v-flow">
+        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-data-transfer-both"/></svg> Alur RX / TX
       </button>
-      <button class="nav-item" data-view="v-keamanan">
-        <svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg> Keamanan
+      <button class="nav-item" type="button" data-view="v-keamanan">
+        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-shield-check"/></svg> Keamanan
         <span class="pill-num" id="nav-anom" hidden>0</span>
       </button>
-      <button class="nav-item" data-view="v-log">
-        <svg class="ico" aria-hidden="true"><use href="#i-log"/></svg> Log Tap
+      <button class="nav-item" type="button" data-view="v-log">
+        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-list"/></svg> Log Tap
       </button>
-
-      <p class="side-group">Peserta</p>
-      <a class="nav-item" href="/data.html">
-        <svg class="ico" aria-hidden="true"><use href="#i-db"/></svg> Kelola data
+      <a class="nav-item nav-link" href="/data.html">
+        <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-database"/></svg> Kelola data
       </a>
     </nav>
 
-    <div class="side-foot">
-      <span class="dot" id="side-live"></span>
-      <span id="ws-lbl">menyambung</span>
+    <div class="top-actions">
+      <span class="live-pill" title="Status koneksi WebSocket">
+        <span class="dot" id="side-live"></span>
+        <span class="live-label" id="ws-lbl">menyambung</span>
+      </span>
+      <span class="clock" id="clock" title="Waktu lokal perangkat">--:--:--</span>
+      <span class="avatar" aria-label="Operator">ST</span>
     </div>
-  </aside>
+  </header>
 
-  <!-- ── konten utama ── -->
   <main class="main">
 
-    <header class="top">
-      <div class="crumbs">
-        <span class="crumb-dim">Insights</span>
-        <svg class="ico xs crumb-sep" aria-hidden="true"><use href="#i-next"/></svg>
-        <span class="crumb-now" id="crumb-now">Ringkasan Acara</span>
-      </div>
-      <div class="top-right">
-        <span class="clock" id="clock">--:--:--</span>
-        <span class="avatar">ST</span>
-      </div>
-    </header>
-
     <div class="page-head">
-      <h1 id="page-title">Ringkasan Acara</h1>
-      <p class="sub" id="page-sub">Pemantauan tap KTP gate masuk · data langsung dari gate node</p>
+      <div>
+        <h1 id="page-title">Ringkasan Acara</h1>
+        <p class="sub" id="page-sub">Pemantauan tap KTP gate masuk · data langsung dari gate node</p>
+      </div>
     </div>
 
     <!-- ══ VIEW: Ringkasan ══ -->
     <section class="view" id="v-ringkasan">
 
-      <div class="hero">
-        <div class="hero-main">
-          <span class="kpi-lbl">Peserta sudah masuk</span>
-          <strong class="hero-num"><span id="hero-in">0</span><span class="hero-of">/ <span id="hero-reg">0</span></span></strong>
-          <span class="hero-foot"><b id="hero-pct">0%</b> dari terdaftar</span>
-        </div>
-        <div class="hero-bar"><span id="hero-bar"></span></div>
-        <div class="hero-side">
-          <div><span class="kpi-lbl">Sisa kuota</span><b id="hero-left">0</b></div>
-          <div><span class="kpi-lbl">Total tap</span><b id="hero-tap">0</b></div>
-          <div><span class="kpi-lbl">Sudah keluar</span><b id="hero-out">0</b></div>
-          <div><span class="kpi-lbl">Gate online</span><b><span id="hero-on">0</span>/<span id="hero-gt">0</span></b></div>
-        </div>
-      </div>
+      <div class="dash-grid">
 
-      <div class="chart-grid">
-        <article class="card chart-card">
+        <article class="card hero-card col-7">
+          <div class="hero-body">
+            <div class="hero-main">
+              <span class="kpi-lbl">Peserta sudah masuk</span>
+              <div class="hero-num"><span id="hero-in">0</span><span class="hero-of">/ <span id="hero-reg">0</span></span></div>
+              <div class="hero-foot"><b id="hero-pct">0%</b> dari terdaftar</div>
+              <div class="progress" aria-hidden="true"><span id="hero-bar"></span></div>
+            </div>
+            <div class="hero-stats">
+              <div class="mini-stat"><span class="kpi-lbl">Sisa kuota</span><b id="hero-left">0</b></div>
+              <div class="mini-stat"><span class="kpi-lbl">Total tap</span><b id="hero-tap">0</b></div>
+              <div class="mini-stat"><span class="kpi-lbl">Sudah keluar</span><b id="hero-out">0</b></div>
+              <div class="mini-stat"><span class="kpi-lbl">Gate online</span><b><span id="hero-on">0</span><span class="of"> / <span id="hero-gt">0</span></span></b></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="card gate-health col-5">
           <header class="card-head">
-            <h2>Tap per Menit</h2>
-            <span class="muted">diterima vs ditolak</span>
+            <div>
+              <h2>Kesehatan Gate</h2>
+              <p class="card-sub">Status node, latensi, dan sinyal terakhir</p>
+            </div>
+            <span class="muted" id="ov-gate-sum">0 gate</span>
+          </header>
+          <div class="gate-list" id="ov-gate-list">
+            <p class="muted pad">Belum ada gate.</p>
+          </div>
+          <a class="card-link" href="#gate">Lihat detail gate
+            <svg class="ico sm" aria-hidden="true"><use href="/icons.svg#i-arrow-right"/></svg>
+          </a>
+        </article>
+
+        <article class="card chart-card col-7">
+          <header class="card-head">
+            <div>
+              <h2>Tap per Menit</h2>
+              <p class="card-sub">30 menit terakhir · waktu lokal perangkat</p>
+            </div>
+            <span class="chart-stat" id="tap-stat">—</span>
           </header>
           <div class="legend">
-            <span><i class="sw" style="background:var(--violet)"></i> Diterima</span>
-            <span><i class="sw" style="background:var(--amber)"></i> Ditolak</span>
+            <span class="legend-item"><i class="sw line sw-ok"></i> Diterima</span>
+            <span class="legend-item"><i class="sw bar sw-no"></i> Ditolak</span>
           </div>
           <div class="chart-box"><canvas id="c-tap" role="img" aria-label="Grafik tap diterima dan ditolak per menit"></canvas></div>
-          <div class="axis-x" id="ax-tap"></div>
         </article>
 
-        <article class="card chart-card">
+        <article class="card chart-card col-5">
           <header class="card-head">
-            <h2>Latensi Proses</h2>
-            <span class="muted">rata-rata per gate</span>
+            <div>
+              <h2>Latensi Proses</h2>
+              <p class="card-sub">Waktu Pi mengolah tap, per gate</p>
+            </div>
+            <span class="chart-stat" id="lat-stat">—</span>
           </header>
           <div class="legend">
-            <span><i class="sw" style="background:var(--violet)"></i> Rata-rata</span>
-            <span><i class="sw" style="background:#8f7fd6"></i> Maks</span>
+            <span class="legend-item"><i class="sw bar sw-violet"></i> Rata-rata</span>
+            <span class="legend-item"><i class="sw bar sw-violet-soft"></i> Maks</span>
           </div>
-          <div class="chart-box"><canvas id="c-lat" role="img" aria-label="Grafik latensi pemrosesan tap"></canvas></div>
-          <div class="axis-x" id="ax-lat"></div>
+          <div class="chart-box"><canvas id="c-lat" role="img" aria-label="Grafik latensi pemrosesan tap per gate"></canvas></div>
         </article>
+
+        <article class="card table-card col-8">
+          <div class="table-tools">
+            <div class="tool-heading">
+              <h2>Log Tap Terbaru</h2>
+              <span class="muted" id="log-count">0 kejadian</span>
+            </div>
+            <span class="tool-spacer"></span>
+            <label class="search">
+              <svg class="ico sm" aria-hidden="true"><use href="/icons.svg#i-search"/></svg>
+              <input id="q-log" type="search" placeholder="Cari kartu, gate, status" aria-label="Cari di log tap" autocomplete="off">
+            </label>
+            <button class="icon-btn" id="btn-export" type="button" title="Unduh log CSV" aria-label="Unduh log CSV">
+              <svg class="ico sm" aria-hidden="true"><use href="/icons.svg#i-download"/></svg>
+            </button>
+          </div>
+          <div class="table-wrap">
+            <table class="tbl">
+              <caption class="sr-only">Log tap terakhir</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Waktu</th><th scope="col">Kartu</th><th scope="col">Gate</th>
+                  <th scope="col">Status</th><th scope="col">Kuota</th><th scope="col">Latensi</th><th scope="col">RSSI</th>
+                </tr>
+              </thead>
+              <tbody id="log-body">
+                <tr class="empty-row"><td colspan="7">Belum ada tap.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card security-card col-4">
+          <header class="card-head">
+            <div>
+              <h2>Keamanan</h2>
+              <p class="card-sub">Anomali aktif & penolakan terbaru</p>
+            </div>
+            <span class="badge ok" id="ov-anom-badge">0 anomali</span>
+          </header>
+          <ul class="anom-list" id="ov-anom-list"><li class="muted">Tidak ada anomali.</li></ul>
+          <div class="sec-divider"></div>
+          <div class="sec-block-head">
+            <span class="kpi-lbl">Penolakan · <span id="ov-deny-window">5 menit terakhir</span></span>
+            <span class="mono muted" id="ov-deny-total">0</span>
+          </div>
+          <ul class="deny-list compact" id="ov-deny-list"><li class="muted">Belum ada penolakan.</li></ul>
+        </article>
+
       </div>
-
-      <article class="card table-card">
-        <div class="table-tools">
-          <label class="search wide">
-            <svg class="ico sm" aria-hidden="true"><use href="#i-search"/></svg>
-            <input id="q-log" type="search" placeholder="Cari kartu, gate, atau status" aria-label="Cari di log tap" autocomplete="off">
-          </label>
-          <span class="spacer"></span>
-          <span class="muted" id="log-count">0 kejadian</span>
-          <button class="icon-btn" id="btn-export" title="Unduh log CSV" aria-label="Unduh log CSV">
-            <svg class="ico sm" aria-hidden="true"><use href="#i-dl"/></svg>
-          </button>
-        </div>
-        <div class="table-wrap">
-          <table class="tbl">
-            <caption class="sr-only">Log tap terakhir</caption>
-            <thead>
-              <tr>
-                <th scope="col">Waktu</th><th scope="col">Kartu</th><th scope="col">Gate</th>
-                <th scope="col">Status</th><th scope="col">Kuota</th><th scope="col">Latensi</th><th scope="col">RSSI</th>
-              </tr>
-            </thead>
-            <tbody id="log-body">
-              <tr class="empty-row"><td colspan="7">Belum ada tap.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </article>
-
     </section>
 
     <!-- ══ VIEW: Gate ══ -->
     <section class="view" id="v-gate" hidden>
-      <article class="card">
-        <header class="card-head">
+      <div class="view-head-row">
+        <div>
           <h2>Status per Gate</h2>
-          <span class="muted" id="gate-sum">0 gate</span>
-        </header>
-        <div class="gate-list" id="gate-list">
-          <p class="muted pad">Belum ada gate.</p>
+          <p class="card-sub">Node pembaca, latensi, sinyal, dan heartbeat terakhir</p>
         </div>
-      </article>
+        <span class="muted" id="gate-sum">0 gate</span>
+      </div>
+      <div class="gate-grid" id="gate-grid">
+        <p class="muted pad">Belum ada gate.</p>
+      </div>
     </section>
 
     <!-- ══ VIEW: Keamanan ══ -->
     <section class="view" id="v-keamanan" hidden>
-      <div class="two-col">
-        <article class="card">
+      <div class="dash-grid">
+        <article class="card col-7">
           <header class="card-head">
-            <h2>Pemantauan Keamanan</h2>
+            <div>
+              <h2>Pemantauan Keamanan</h2>
+              <p class="card-sub">Anomali aktif dari detektor</p>
+            </div>
             <span class="badge ok" id="anom-badge">0 anomali</span>
           </header>
           <span class="kpi-lbl">Anomali aktif</span>
           <ul class="anom-list" id="anom-list"><li class="muted">Tidak ada anomali.</li></ul>
         </article>
 
-        <article class="card">
+        <article class="card col-5">
           <header class="card-head">
-            <h2>Kenapa ditolak</h2>
+            <div>
+              <h2>Kenapa ditolak</h2>
+              <p class="card-sub">Ringkasan penolakan tap</p>
+            </div>
             <span class="muted" id="deny-window">5 menit terakhir</span>
           </header>
           <div class="deny-head">
-            <div><span class="kpi-lbl">Total penolakan</span><small>sejak sistem menyala</small></div>
+            <div><span class="kpi-lbl">Total penolakan</span><small class="muted">sejak sistem menyala</small></div>
             <b class="big neutral" id="deny-total">0</b>
           </div>
           <ul class="deny-list" id="deny-list"><li class="muted">Belum ada penolakan.</li></ul>
@@ -189,20 +230,23 @@
 
       <article class="card table-card full">
         <div class="table-tools">
+          <div class="tool-heading">
+            <h2>Jejak Receiver &amp; Transmit</h2>
+            <span class="muted" id="flow-count">0 alur</span>
+          </div>
+          <span class="tool-spacer"></span>
           <label class="search wide">
-            <svg class="ico sm" aria-hidden="true"><use href="#i-search"/></svg>
+            <svg class="ico sm" aria-hidden="true"><use href="/icons.svg#i-search"/></svg>
             <input id="q-flow" type="search" placeholder="Cari kartu, gate, tahap, atau pesan" aria-label="Cari di alur receiver dan transmit" autocomplete="off">
           </label>
           <div class="seg" id="flow-filter" role="tablist" aria-label="Filter alur">
-            <button class="seg-btn on" data-flow="all">Semua</button>
-            <button class="seg-btn" data-flow="tap">Tap</button>
-            <button class="seg-btn" data-flow="fail">Gagal</button>
-            <button class="seg-btn" data-flow="sys">Gateway &amp; sistem</button>
+            <button class="seg-btn on" type="button" data-flow="all">Semua</button>
+            <button class="seg-btn" type="button" data-flow="tap">Tap</button>
+            <button class="seg-btn" type="button" data-flow="fail">Gagal</button>
+            <button class="seg-btn" type="button" data-flow="sys">Gateway &amp; sistem</button>
           </div>
-          <span class="spacer"></span>
-          <span class="muted" id="flow-count">0 alur</span>
-          <button class="icon-btn" id="btn-flow-export" title="Unduh trace CSV" aria-label="Unduh trace CSV">
-            <svg class="ico sm" aria-hidden="true"><use href="#i-dl"/></svg>
+          <button class="icon-btn" id="btn-flow-export" type="button" title="Unduh trace CSV" aria-label="Unduh trace CSV">
+            <svg class="ico sm" aria-hidden="true"><use href="/icons.svg#i-download"/></svg>
           </button>
         </div>
         <div class="flow-list" id="flow-list">
@@ -215,14 +259,17 @@
     <section class="view" id="v-log" hidden>
       <article class="card table-card full">
         <div class="table-tools">
-          <label class="search wide">
-            <svg class="ico sm" aria-hidden="true"><use href="#i-search"/></svg>
-            <input id="q-log-full" type="search" placeholder="Cari kartu, gate, atau status" aria-label="Cari di log tap" autocomplete="off">
+          <div class="tool-heading">
+            <h2>Semua Log Tap</h2>
+            <span class="muted" id="log-count-full">0 kejadian</span>
+          </div>
+          <span class="tool-spacer"></span>
+          <label class="search">
+            <svg class="ico sm" aria-hidden="true"><use href="/icons.svg#i-search"/></svg>
+            <input id="q-log-full" type="search" placeholder="Cari kartu, gate, status" aria-label="Cari di log tap" autocomplete="off">
           </label>
-          <span class="spacer"></span>
-          <span class="muted" id="log-count-full">0 kejadian</span>
-          <button class="icon-btn" id="btn-export-full" title="Unduh log CSV" aria-label="Unduh log CSV">
-            <svg class="ico sm" aria-hidden="true"><use href="#i-dl"/></svg>
+          <button class="icon-btn" id="btn-export-full" type="button" title="Unduh log CSV" aria-label="Unduh log CSV">
+            <svg class="ico sm" aria-hidden="true"><use href="/icons.svg#i-download"/></svg>
           </button>
         </div>
         <div class="table-wrap tall">
@@ -242,28 +289,13 @@
       </article>
     </section>
 
-    <footer class="foot">Sat Set Tap · gate masuk · <span id="foot-ts">--:--</span></footer>
+    <footer class="foot">
+      <span>Sat Set Tap · gate masuk</span>
+      <span id="foot-ts">--:--</span>
+    </footer>
   </main>
 </div>
 
-<!-- ── icon sprite (coolicons, MIT) ── -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-  <symbol id="i-dash" viewBox="0 0 24 24"><path class="f" d="M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v5A1.5 1.5 0 0 1 9.5 12h-4A1.5 1.5 0 0 1 4 10.5zm9 8A1.5 1.5 0 0 1 14.5 12h4A1.5 1.5 0 0 1 20 13.5v5a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5z"/><path class="l" d="M4 5.5A1.5 1.5 0 0 1 5.5 4h4A1.5 1.5 0 0 1 11 5.5v5A1.5 1.5 0 0 1 9.5 12h-4A1.5 1.5 0 0 1 4 10.5zM13 13.5A1.5 1.5 0 0 1 14.5 12h4A1.5 1.5 0 0 1 20 13.5v5a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5zM13 5.5A1.5 1.5 0 0 1 14.5 4h4A1.5 1.5 0 0 1 20 5.5v2a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 13 7.5zM4 16.5A1.5 1.5 0 0 1 5.5 15h4a1.5 1.5 0 0 1 1.5 1.5v2A1.5 1.5 0 0 1 9.5 20h-4A1.5 1.5 0 0 1 4 18.5z"/></symbol>
-  <symbol id="i-gate" viewBox="0 0 24 24"><path class="f" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm4 4v10h6V7z"/><path class="l" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm4 4v10h6V7z"/></symbol>
-  <symbol id="i-shield" viewBox="0 0 24 24"><path class="f" d="M12 2.5 4.5 5.5v6c0 4.6 3.1 8.9 7.5 10 4.4-1.1 7.5-5.4 7.5-10v-6z"/><path class="l" d="M12 2.5 4.5 5.5v6c0 4.6 3.1 8.9 7.5 10 4.4-1.1 7.5-5.4 7.5-10v-6zm0 5v10"/></symbol>
-  <symbol id="i-log" viewBox="0 0 24 24"><path class="f" d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path class="l" d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm9 0v4h4M8.5 12h7M8.5 16h5"/></symbol>
-  <symbol id="i-db" viewBox="0 0 24 24"><path class="f" d="M12 2.5c4.7 0 8.5 1.5 8.5 3.5v12c0 2-3.8 3.5-8.5 3.5S3.5 20 3.5 18V6c0-2 3.8-3.5 8.5-3.5z"/><path class="l" d="M3.5 6c0 2 3.8 3.5 8.5 3.5S20.5 8 20.5 6 16.7 2.5 12 2.5 3.5 4 3.5 6zm0 6c0 2 3.8 3.5 8.5 3.5s8.5-1.5 8.5-3.5M3.5 6v12c0 2 3.8 3.5 8.5 3.5s8.5-1.5 8.5-3.5V6"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><path class="f" d="M10.5 3a7.5 7.5 0 0 1 5.9 12.2l4.4 4.4-1.4 1.4-4.4-4.4A7.5 7.5 0 1 1 10.5 3z"/><path class="l" d="M10.5 3a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15zm5.9 12.2 4.4 4.4"/></symbol>
-  <symbol id="i-dl" viewBox="0 0 24 24"><path class="l" d="M12 3v12m-4.5-4.5L12 15l4.5-4.5M4 20h16"/></symbol>
-  <symbol id="i-next" viewBox="0 0 24 24"><path class="l" d="M4 12h16m-6-6 6 6-6 6"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path class="f" d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/><path class="l" d="m8 12.5 2.8 2.8L16.5 9.5"/></symbol>
-  <symbol id="i-x" viewBox="0 0 24 24"><path class="f" d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/><path class="l" d="m9 9 6 6M15 9l-6 6"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><path class="f" d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/><path class="l" d="M12 7v5.5l3.5 2"/></symbol>
-  <symbol id="i-lock" viewBox="0 0 24 24"><path class="f" d="M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/><path class="l" d="M5 11h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1zm3 0V7a4 4 0 0 1 8 0v4"/></symbol>
-  <symbol id="i-tap" viewBox="0 0 24 24"><path class="f" d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v6h1v-3A1.5 1.5 0 0 1 13 5.5a1.5 1.5 0 0 1 1.5 1.5v3h1V9a1.5 1.5 0 0 1 3 0v3h1v-1a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-2.5a6 6 0 0 1-4.8-2.4L5.4 15a1.7 1.7 0 0 1 2.6-2.1L9 14V4a1.5 1.5 0 0 1 1.5-1.5z"/><path class="l" d="M9 2.5a1.5 1.5 0 0 1 1.5 1.5v6h1v-3A1.5 1.5 0 0 1 13 5.5a1.5 1.5 0 0 1 1.5 1.5v3h1V9a1.5 1.5 0 0 1 3 0v3h1v-1a1.5 1.5 0 0 1 3 0v6a6 6 0 0 1-6 6h-2.5a6 6 0 0 1-4.8-2.4L5.4 15a1.7 1.7 0 0 1 2.6-2.1L9 14V4a1.5 1.5 0 0 1 1.5-1.5z"/></symbol>
-  <symbol id="i-flow" viewBox="0 0 24 24"><path class="l" d="M4 7h11m0 0-3.5-3.5M15 7l-3.5 3.5M20 17H9m0 0 3.5-3.5M9 17l3.5 3.5"/></symbol>
-</defs></svg>
-
-<script src="/app.js"></script>
+<script src="/app.js?v=5"></script>
 </body>
 </html>

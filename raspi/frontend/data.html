@@ -4,187 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Sat Set Tap — Data View</title>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="data.css">
-  <style>
-    /* ── Data View tambahan ── */
-    .nav-tabs {
-      display: flex;
-      gap: 0;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 1.5rem;
-    }
-    .nav-tab {
-      padding: .6rem 1.2rem;
-      font-family: 'Space Mono', monospace;
-      font-size: .6rem;
-      letter-spacing: .1em;
-      text-transform: uppercase;
-      cursor: pointer;
-      border: none;
-      border-bottom: 2px solid transparent;
-      background: transparent;
-      color: var(--dim);
-      transition: all .2s;
-      margin-bottom: -1px;
-    }
-    .nav-tab:hover  { color: var(--text); }
-    .nav-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
-
-    .tab-content { display: none; }
-    .tab-content.active { display: block; }
-
-    .filter-bar {
-      display: flex;
-      gap: .5rem;
-      flex-wrap: wrap;
-      align-items: center;
-      margin-bottom: 1rem;
-    }
-    .filter-btn {
-      padding: .3rem .7rem;
-      font-family: 'Space Mono', monospace;
-      font-size: .58rem;
-      letter-spacing: .08em;
-      text-transform: uppercase;
-      cursor: pointer;
-      border: 1px solid var(--border);
-      background: transparent;
-      color: var(--dim);
-      transition: all .2s;
-    }
-    .filter-btn:hover  { border-color: var(--accent); color: var(--accent); }
-    .filter-btn.active { border-color: var(--accent); color: var(--accent); background: var(--tog-abg); }
-    .filter-btn.deny   { border-color: var(--deny); color: var(--deny); background: var(--badge-dbg); }
-    .filter-btn.warn   { border-color: var(--warn); color: var(--warn); background: var(--badge-wbg); }
-
-    .checkin-modal {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(0,0,0,.7);
-      z-index: 999;
-      align-items: center;
-      justify-content: center;
-    }
-    .checkin-modal.show { display: flex; }
-    .checkin-box {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      padding: 1.5rem;
-      width: 100%;
-      max-width: 420px;
-    }
-    .checkin-title {
-      font-family: 'Syne', sans-serif;
-      font-size: 1rem;
-      font-weight: 700;
-      margin-bottom: 1rem;
-    }
-    .checkin-uid {
-      font-size: .65rem;
-      color: var(--dim);
-      margin-bottom: 1rem;
-      padding: .5rem .75rem;
-      background: var(--bg);
-      border: 1px solid var(--border);
-    }
-    .checkin-field { margin-bottom: .75rem; }
-    .checkin-field label {
-      display: block;
-      font-size: .55rem;
-      color: var(--muted);
-      letter-spacing: .1em;
-      text-transform: uppercase;
-      margin-bottom: .3rem;
-    }
-    .checkin-field input,
-    .checkin-field select {
-      width: 100%;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: .5rem .75rem;
-      font-family: 'Space Mono', monospace;
-      font-size: .72rem;
-      outline: none;
-    }
-    .checkin-field input:focus,
-    .checkin-field select:focus { border-color: var(--accent); }
-    .checkin-actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1rem; }
-
-    .flush-confirm-input {
-      width: 100%;
-      background: var(--bg);
-      border: 1px solid var(--deny);
-      color: var(--deny);
-      padding: .5rem .75rem;
-      font-family: 'Space Mono', monospace;
-      font-size: .72rem;
-      outline: none;
-      margin-top: .5rem;
-      letter-spacing: .08em;
-    }
-    .manual-badge {
-      display: inline-block;
-      padding: .1rem .35rem;
-      font-size: .5rem;
-      background: rgba(4,165,229,.12);
-      color: var(--info);
-      border: 1px solid var(--info);
-      letter-spacing: .06em;
-      text-transform: uppercase;
-      vertical-align: middle;
-      margin-left: .3rem;
-    }
-    .pct-bar {
-      height: 4px;
-      background: var(--border);
-      margin: .5rem 0;
-      border-radius: 2px;
-    }
-    .pct-bar-fill {
-      height: 100%;
-      background: var(--accent);
-      border-radius: 2px;
-      transition: width .5s;
-    }
-    .stats-mini {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px,1fr));
-      gap: .75rem;
-      margin-bottom: 1.25rem;
-    }
-    .stats-mini-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      padding: .75rem 1rem;
-    }
-    .stats-mini-label {
-      font-size: .5rem;
-      color: var(--muted);
-      letter-spacing: .12em;
-      text-transform: uppercase;
-      margin-bottom: .2rem;
-    }
-    .stats-mini-val {
-      font-family: 'Syne', sans-serif;
-      font-size: 1.6rem;
-      font-weight: 600;
-      line-height: 1;
-    }
-    .stats-mini-sub { font-size: .55rem; color: var(--dim); margin-top: .2rem; }
-  </style>
+  <link rel="stylesheet" href="/fonts.css?v=5">
+  <link rel="stylesheet" href="/data.css?v=5">
 </head>
 <body>
 <div class="wrap">
 
   <!-- ── Header ─────────────────────────────────────────── -->
   <header>
-    <div class="logo">Sat<span>Set</span> Tap <span style="font-size:.9rem;color:var(--dim);font-weight:400">/ Data View</span></div>
+    <div class="logo">Sat <span class="logo-accent">Set</span> Tap <span class="logo-sub">/ Data View</span></div>
     <div class="header-actions">
-      <a href="/" class="btn" style="text-decoration:none">← Ops View</a>
-      <button class="theme-btn" id="theme-btn" onclick="toggleTheme()" title="Toggle theme">☀️</button>
+      <a href="/" class="btn"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-arrow-left"></use></svg>Ops View</a>
       <div class="live-pill">
         <div class="dot" id="dot"></div>
         <span id="ws-lbl">connecting...</span>
@@ -196,29 +26,29 @@
   <div class="stats-mini" id="stats-mini">
     <div class="stats-mini-card">
       <div class="stats-mini-label">Terdaftar</div>
-      <div class="stats-mini-val" id="m-reg" style="color:var(--text)">0</div>
+      <div class="stats-mini-val" id="m-reg">0</div>
     </div>
     <div class="stats-mini-card">
       <div class="stats-mini-label">Sudah Masuk</div>
-      <div class="stats-mini-val" id="m-entry" style="color:var(--accent)">0</div>
+      <div class="stats-mini-val tone-accent" id="m-entry">0</div>
       <div class="pct-bar"><div class="pct-bar-fill" id="m-pct-bar" style="width:0%"></div></div>
       <div class="stats-mini-sub" id="m-pct">0% kehadiran</div>
     </div>
     <div class="stats-mini-card">
       <div class="stats-mini-label">Belum Masuk</div>
-      <div class="stats-mini-val" id="m-belum" style="color:var(--muted)">0</div>
+      <div class="stats-mini-val tone-muted" id="m-belum">0</div>
     </div>
     <div class="stats-mini-card">
       <div class="stats-mini-label">Total Tap</div>
-      <div class="stats-mini-val" id="m-tap" style="color:var(--dim)">0</div>
+      <div class="stats-mini-val tone-dim" id="m-tap">0</div>
     </div>
   </div>
 
   <!-- ── Tabs ───────────────────────────────────────────── -->
   <div class="nav-tabs">
-    <button class="nav-tab active" onclick="switchTab('peserta', this)">👤 Peserta</button>
-    <button class="nav-tab" onclick="switchTab('log', this)">📋 Event Log</button>
-    <button class="nav-tab" onclick="switchTab('kontrol', this)">⚙ Kontrol</button>
+    <button class="nav-tab active" onclick="switchTab('peserta', this)"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-user"></use></svg>Peserta</button>
+    <button class="nav-tab" onclick="switchTab('log', this)"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-list"></use></svg>Event Log</button>
+    <button class="nav-tab" onclick="switchTab('kontrol', this)"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-key"></use></svg>Kontrol</button>
   </div>
 
   <!-- ══════════════════════════════════════════════════════
@@ -228,26 +58,31 @@
   <div class="section-box">
 
     <!-- Actions -->
-    <div class="section-header" style="margin-bottom:1rem">
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-        <label class="btn" for="csv-upload">⬆ Import CSV</label>
+    <div class="section-header">
+      <div class="participants-actions">
+        <label class="btn" for="csv-upload"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-upload"></use></svg>Import CSV</label>
         <input type="file" id="csv-upload" accept=".csv" style="display:none" onchange="importCsv(this)">
-        <button class="btn" onclick="exportPeserta()">⬇ Export Peserta</button>
+        <button class="btn" onclick="exportPeserta()"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-download"></use></svg>Export Peserta</button>
       </div>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-        <input id="search" class="input-field" placeholder="Cari nama atau UID..." oninput="filterPeserta(this.value)" style="width:220px">
-        <button class="filter-btn active" data-filter="all"    onclick="setFilter('all',this)">Semua</button>
-        <button class="filter-btn"        data-filter="masuk"  onclick="setFilter('masuk',this)">Sudah Masuk</button>
-        <button class="filter-btn"        data-filter="belum"  onclick="setFilter('belum',this)">Belum Masuk</button>
-        <button class="filter-btn warn"   data-filter="habis"  onclick="setFilter('habis',this)">Token Habis</button>
+      <div class="participant-controls">
+        <div class="search-box">
+          <svg class="ico" aria-hidden="true"><use href="/icons.svg#i-search"></use></svg>
+          <input id="search" class="input-field" placeholder="Cari nama atau UID..." oninput="filterPeserta(this.value)">
+        </div>
+        <div class="filter-group">
+          <button class="filter-btn active" data-filter="all"    onclick="setFilter('all',this)">Semua</button>
+          <button class="filter-btn"        data-filter="masuk"  onclick="setFilter('masuk',this)">Sudah Masuk</button>
+          <button class="filter-btn"        data-filter="belum"  onclick="setFilter('belum',this)">Belum Masuk</button>
+          <button class="filter-btn warn"   data-filter="habis"  onclick="setFilter('habis',this)">Token Habis</button>
+        </div>
       </div>
     </div>
 
     <!-- Import status -->
-    <div id="import-status" style="display:none;padding:.5rem .75rem;font-size:.7rem;margin-bottom:.75rem;border:1px solid var(--border)"></div>
+    <div id="import-status" class="import-status" style="display:none"></div>
 
     <!-- Summary bar -->
-    <div id="participant-summary" style="display:flex;gap:.75rem;margin-bottom:1rem;flex-wrap:wrap"></div>
+    <div id="participant-summary" class="participant-summary"></div>
 
     <!-- Table -->
     <div class="table-wrap">
@@ -260,7 +95,7 @@
             <th>Status</th>
             <th>Terakhir Masuk</th>
             <th>Terdaftar</th>
-            <th style="text-align:right">Aksi</th>
+            <th class="th-right">Aksi</th>
           </tr>
         </thead>
         <tbody id="peserta-body">
@@ -268,7 +103,7 @@
         </tbody>
       </table>
     </div>
-    <div id="peserta-count" class="text-dim" style="font-size:.6rem;margin-top:.5rem"></div>
+    <div id="peserta-count" class="text-dim list-count"></div>
   </div>
   </div>
   <!-- ══════════════════════════════════════════════════════
@@ -278,15 +113,15 @@
   <div class="section-box">
     <div class="filter-bar">
       <button class="filter-btn active" data-lf="all"      onclick="setLogFilter('all',this)">Semua</button>
-      <button class="filter-btn"        data-lf="allowed"  onclick="setLogFilter('allowed',this)">✓ Masuk</button>
-      <button class="filter-btn deny"   data-lf="denied"   onclick="setLogFilter('denied',this)">✗ Ditolak</button>
-      <button class="filter-btn"        data-lf="manual"   onclick="setLogFilter('manual',this)">📝 Manual</button>
-      <div style="margin-left:auto;display:flex;gap:.5rem">
-        <select id="gate-filter" class="input-field" style="width:130px" onchange="applyLogFilters()">
+      <button class="filter-btn"        data-lf="allowed"  onclick="setLogFilter('allowed',this)"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-check-circle"></use></svg>Masuk</button>
+      <button class="filter-btn deny"   data-lf="denied"   onclick="setLogFilter('denied',this)"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-xmark-circle"></use></svg>Ditolak</button>
+      <button class="filter-btn"        data-lf="manual"   onclick="setLogFilter('manual',this)"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-hand-card"></use></svg>Manual</button>
+      <div class="filter-bar-end">
+        <select id="gate-filter" class="input-field gate-select" onchange="applyLogFilters()">
           <option value="all">Semua Gate</option>
         </select>
-        <button class="btn" onclick="exportLog()">⬇ Export Log</button>
-        <button class="btn" onclick="loadLog()">Refresh</button>
+        <button class="btn" onclick="exportLog()"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-download"></use></svg>Export Log</button>
+        <button class="btn" onclick="loadLog()"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-refresh"></use></svg>Refresh</button>
       </div>
     </div>
 
@@ -303,7 +138,7 @@
         </tbody>
       </table>
     </div>
-    <div id="log-count" class="text-dim" style="font-size:.6rem;margin-top:.5rem"></div>
+    <div id="log-count" class="text-dim list-count"></div>
   </div>
   </div>
   <!-- ══════════════════════════════════════════════════════
@@ -311,47 +146,47 @@
   ══════════════════════════════════════════════════════ -->
   <div id="tab-kontrol" class="tab-content">
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem">
+    <div class="kontrol-grid">
 
       <!-- Flush Event -->
-      <div class="section-box" style="margin:0">
-        <div class="section-title">🗑 Flush Event Log</div>
-        <p style="font-size:.72rem;color:var(--dim);margin-bottom:1rem;line-height:1.6">
+      <div class="section-box">
+        <div class="section-title"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-trash"></use></svg>Flush Event Log</div>
+        <p class="section-desc">
           Hapus semua event log dan reset status kehadiran.<br>
-          <strong style="color:var(--warn)">Data registrasi peserta tetap ada.</strong>
+          <strong class="text-warn">Data registrasi peserta tetap ada.</strong>
         </p>
-        <p style="font-size:.65rem;color:var(--muted);margin-bottom:.4rem">Ketik <code style="color:var(--warn)">RESET_LOG</code> untuk konfirmasi:</p>
+        <p class="confirm-hint">Ketik <code>RESET_LOG</code> untuk konfirmasi:</p>
         <input class="flush-confirm-input" id="flush-event-input" placeholder="RESET_LOG" oninput="checkFlushEvent(this)">
-        <button class="btn danger" id="flush-event-btn" onclick="flushEvent()" disabled style="margin-top:.75rem;width:100%">
+        <button class="btn danger btn-block" id="flush-event-btn" onclick="flushEvent()" disabled>
           Flush Event Log
         </button>
       </div>
 
       <!-- Flush Semua -->
-      <div class="section-box" style="margin:0;border-color:var(--deny)">
-        <div class="section-title" style="color:var(--deny)">⚠ Flush Semua Data</div>
-        <p style="font-size:.72rem;color:var(--dim);margin-bottom:1rem;line-height:1.6">
+      <div class="section-box danger-box">
+        <div class="section-title danger"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-warning-triangle"></use></svg>Flush Semua Data</div>
+        <p class="section-desc">
           Hapus <strong>seluruh data</strong> termasuk registrasi peserta.<br>
-          <strong style="color:var(--deny)">Aksi ini tidak bisa di-undo.</strong>
+          <strong class="text-danger">Aksi ini tidak bisa di-undo.</strong>
         </p>
-        <p style="font-size:.65rem;color:var(--muted);margin-bottom:.4rem">Ketik <code style="color:var(--deny)">HAPUS_SEMUA</code> untuk konfirmasi:</p>
+        <p class="confirm-hint">Ketik <code class="danger">HAPUS_SEMUA</code> untuk konfirmasi:</p>
         <input class="flush-confirm-input" id="flush-all-input" placeholder="HAPUS_SEMUA" oninput="checkFlushAll(this)">
-        <button class="btn danger" id="flush-all-btn" onclick="flushAll()" disabled style="margin-top:.75rem;width:100%;border-color:var(--deny);color:var(--deny)">
+        <button class="btn danger btn-block" id="flush-all-btn" onclick="flushAll()" disabled>
           Flush Semua Data
         </button>
       </div>
 
       <!-- Gate controls -->
-      <div class="section-box" style="margin:0">
-        <div class="section-title">🔒 Kontrol Gate</div>
-        <p style="font-size:.72rem;color:var(--dim);margin-bottom:1rem;line-height:1.6">
+      <div class="section-box">
+        <div class="section-title"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-lock"></use></svg>Kontrol Gate</div>
+        <p class="section-desc">
           Kunci atau buka semua gate dari jarak jauh.
         </p>
-        <div style="display:flex;gap:.5rem">
-          <button class="btn danger" onclick="lockAll()" style="flex:1">Lockdown Semua</button>
-          <button class="btn" onclick="unlockAll()" style="flex:1;border-color:var(--accent);color:var(--accent)">Unlock Semua</button>
+        <div class="gate-actions">
+          <button class="btn danger" onclick="lockAll()">Lockdown Semua</button>
+          <button class="btn primary" onclick="unlockAll()">Unlock Semua</button>
         </div>
-        <div id="gate-status-list" style="margin-top:1rem;font-size:.65rem;color:var(--dim)">
+        <div id="gate-status-list">
           Memuat status gate...
         </div>
       </div>
@@ -364,11 +199,11 @@
 <!-- ── Manual Check-In Modal ──────────────────────────── -->
 <div class="checkin-modal" id="checkin-modal">
   <div class="checkin-box">
-    <div class="checkin-title">📝 Manual Check-In</div>
+    <div class="checkin-title"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-hand-card"></use></svg>Manual Check-In</div>
     <div class="checkin-uid" id="checkin-uid-display">-</div>
 
     <div class="checkin-field">
-      <label>Gate</label>
+      <label for="checkin-gate">Gate</label>
       <select id="checkin-gate">
         <option value="1">Gate 1</option>
         <option value="2">Gate 2</option>
@@ -378,17 +213,15 @@
     </div>
 
     <div class="checkin-field">
-      <label>Alasan Check-In Manual</label>
+      <label for="checkin-reason">Alasan Check-In Manual</label>
       <input id="checkin-reason" placeholder="Contoh: kartu rusak, sinyal jelek..." maxlength="100">
     </div>
 
-    <div id="checkin-error" style="font-size:.65rem;color:var(--deny);margin-top:.25rem;display:none"></div>
+    <div id="checkin-error" class="form-error" style="display:none"></div>
 
     <div class="checkin-actions">
       <button class="btn" onclick="closeCheckin()">Batal</button>
-      <button class="btn" onclick="submitCheckin()" style="border-color:var(--accent);color:var(--accent)" id="checkin-submit-btn">
-        ✓ Check-In
-      </button>
+      <button class="btn primary" onclick="submitCheckin()" id="checkin-submit-btn"><svg class="ico" aria-hidden="true"><use href="/icons.svg#i-check-circle"></use></svg><span>Check-In</span></button>
     </div>
   </div>
 </div>
@@ -407,6 +240,15 @@ let checkinUid    = null;
 // ── Helpers: formatting & escaping ───────────────────────────
 function pad2(n) { return String(n).padStart(2, '0'); }
 
+const CHECKIN_BTN_HTML = '<svg class="ico" aria-hidden="true"><use href="/icons.svg#i-check-circle"></use></svg><span>Check-In</span>';
+const JAKARTA_OFFSET = '+07:00';
+
+function formatLocalDate(d, withDate) {
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  if (withDate === false) return time;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${time}`;
+}
+
 // Format epoch-ms in the device's local timezone (never server wall-clock).
 function fmtMs(ms, withDate) {
   if (ms === null || ms === undefined || ms === '') return '';
@@ -414,15 +256,38 @@ function fmtMs(ms, withDate) {
   if (!Number.isFinite(n)) return '';
   const d = new Date(n);
   if (Number.isNaN(d.getTime())) return '';
-  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
-  if (withDate === false) return time;
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${time}`;
+  return formatLocalDate(d, withDate);
+}
+
+// Parse a legacy server timestamp. Naive values are Asia/Jakarta (+07:00);
+// explicit offsets (Z / ±HH:MM) are respected as given.
+function parseLegacyStamp(s) {
+  if (s === null || s === undefined) return null;
+  const raw = String(s).trim();
+  if (!raw || raw === '-') return null;
+  if (/^\d{10,13}$/.test(raw)) {
+    const n = Number(raw);
+    const d = new Date(raw.length === 10 ? n * 1000 : n);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  let iso = raw.replace(' ', 'T');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) iso += 'T00:00:00';
+  iso = iso.replace(/\.(\d{1,3})\d*/, (_, f) => '.' + f.padEnd(3, '0'));
+  iso = iso.replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso);
+  if (!hasTz && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)) {
+    iso += JAKARTA_OFFSET;
+  }
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 // Legacy fallback when an epoch-ms field is absent.
 function legacyStamp(s) {
-  if (!s) return '-';
-  return String(s).replace('T', ' ').slice(0, 19);
+  if (s === null || s === undefined || s === '') return '-';
+  const d = parseLegacyStamp(s);
+  if (!d) return '-';
+  return formatLocalDate(d);
 }
 
 // Fallback for peserta rows: prefer local epoch-ms, then legacy string.
@@ -431,7 +296,7 @@ function fmtPesertaStamp(ms, legacy) {
     const formatted = fmtMs(ms);
     if (formatted) return formatted;
   }
-  return legacy ? legacyStamp(legacy) : '-';
+  return legacy !== null && legacy !== undefined && legacy !== '' ? legacyStamp(legacy) : '-';
 }
 
 function esc(v) {
@@ -580,15 +445,15 @@ function renderPeserta(list) {
   const pct        = total > 0 ? Math.round((masuk / total) * 100) : 0;
 
   summary.innerHTML = [
-    { label: 'Terdaftar',   val: total,       color: 'var(--dim)'    },
-    { label: 'Sudah Masuk', val: masuk,       color: 'var(--accent)' },
-    { label: 'Belum Masuk', val: belum,       color: 'var(--muted)'  },
-    { label: 'Token Habis', val: tokenHabis,  color: tokenHabis > 0 ? 'var(--warn)' : 'var(--muted)' },
-    { label: 'Kehadiran',   val: pct + '%',   color: pct >= 80 ? 'var(--accent)' : pct >= 50 ? 'var(--warn)' : 'var(--deny)' },
+    { label: 'Terdaftar',   val: total,      tone: 't-ink' },
+    { label: 'Sudah Masuk', val: masuk,      tone: 't-accent' },
+    { label: 'Belum Masuk', val: belum,      tone: 't-muted' },
+    { label: 'Token Habis', val: tokenHabis, tone: tokenHabis > 0 ? 't-amber' : 't-muted' },
+    { label: 'Kehadiran',   val: pct + '%',  tone: pct >= 80 ? 't-mint' : pct >= 50 ? 't-amber' : 't-rose' },
   ].map(s => `
-    <div style="background:var(--bg);border:1px solid var(--border);padding:.5rem .9rem;min-width:100px">
-      <div style="font-size:.5rem;color:var(--muted);letter-spacing:.12em;text-transform:uppercase;margin-bottom:.2rem">${s.label}</div>
-      <div style="font-family:'Syne',sans-serif;font-size:1.4rem;font-weight:600;color:${s.color}">${s.val}</div>
+    <div class="summary-card">
+      <div class="summary-label">${esc(s.label)}</div>
+      <div class="summary-value ${s.tone}">${esc(s.val)}</div>
     </div>`).join('');
 
   count.textContent = `Menampilkan ${list.length} dari ${total} peserta`;
@@ -611,21 +476,21 @@ function renderPeserta(list) {
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td class="uid">${esc(uidStr || '-')}</td>
-      <td>${esc(nameStr || '-')}</td>
-      <td style="color:${tokenEmpty ? 'var(--warn)' : 'var(--accent)'}">
-        ${esc(tokenLeft)}/${esc(tokenMax)}
-        ${tokenEmpty ? '<span style="font-size:.5rem;color:var(--warn);margin-left:.3rem">HABIS</span>' : ''}
+      <td class="cell-name">${esc(nameStr || '-')}</td>
+      <td>
+        <span class="token-val${tokenEmpty ? ' empty' : ''}">${esc(tokenLeft)}/${esc(tokenMax)}</span>
+        ${tokenEmpty ? '<span class="token-empty-tag">HABIS</span>' : ''}
       </td>
       <td>
         <span class="badge ${hasEntered ? 'allowed' : 'denied_unregistered'}">
           ${hasEntered ? 'MASUK' : 'BELUM'}
         </span>
       </td>
-      <td style="color:var(--dim)">${esc(lastEntryTs)}</td>
-      <td style="color:var(--dim)">${esc(registeredTs)}</td>
-      <td style="text-align:right">
-        <div style="display:flex;gap:.3rem;justify-content:flex-end">
-          ${!hasEntered || !tokenEmpty ? `<button class="btn sm" style="border-color:var(--info);color:var(--info)" data-uid="${esc(uidStr)}" data-name="${esc(nameStr)}" onclick="openCheckin(this.dataset.uid,this.dataset.name)">Check-In</button>` : ''}
+      <td class="cell-time">${esc(lastEntryTs)}</td>
+      <td class="cell-time">${esc(registeredTs)}</td>
+      <td class="cell-actions">
+        <div class="row-actions">
+          ${!hasEntered || !tokenEmpty ? `<button class="btn primary sm" data-uid="${esc(uidStr)}" data-name="${esc(nameStr)}" onclick="openCheckin(this.dataset.uid,this.dataset.name)">Check-In</button>` : ''}
           <button class="btn danger sm" data-uid="${esc(uidStr)}" onclick="revokeUid(this.dataset.uid)">Revoke</button>
         </div>
       </td>`;
@@ -675,7 +540,7 @@ async function submitCheckin() {
     if (res.ok) {
       closeCheckin();
       await loadPeserta();
-      showToast(`✓ ${data.name || uid} check-in manual di Gate ${gate}`, 'var(--accent)');
+      showToast(`${data.name || uid} check-in manual di Gate ${gate}`, 'var(--mint)');
     } else {
       errEl.textContent   = data.detail || 'Gagal check-in.';
       errEl.style.display = 'block';
@@ -685,8 +550,8 @@ async function submitCheckin() {
     errEl.style.display = 'block';
   }
 
-  btn.textContent = '✓ Check-In';
-  btn.disabled    = false;
+  btn.innerHTML = CHECKIN_BTN_HTML;
+  btn.disabled  = false;
 }
 
 // Tutup modal kalau klik di luar box
@@ -701,13 +566,13 @@ async function revokeUid(uid) {
     const res  = await fetch(`/api/register/${encodeURIComponent(uid)}`, { method: 'DELETE' });
     const data = await res.json();
     if (res.ok) {
-      showToast(`UID ${uid} berhasil di-revoke`, 'var(--accent)');
+      showToast(`UID ${uid} berhasil di-revoke`, 'var(--mint)');
       await loadPeserta();
     } else {
-      showToast(data.detail || 'Gagal revoke', 'var(--deny)');
+      showToast(data.detail || 'Gagal revoke', 'var(--rose)');
     }
   } catch (err) {
-    showToast('Error: ' + err.message, 'var(--deny)');
+    showToast('Error: ' + err.message, 'var(--rose)');
   }
 }
 
@@ -717,7 +582,7 @@ async function importCsv(input) {
   if (!file) return;
   const status = document.getElementById('import-status');
   status.style.display = 'block';
-  status.style.color   = 'var(--dim)';
+  status.style.color   = 'var(--ink-2)';
   status.textContent   = `Mengupload ${file.name}...`;
 
   const form = new FormData();
@@ -726,16 +591,16 @@ async function importCsv(input) {
     const res  = await fetch('/api/register/import', { method: 'POST', body: form });
     const data = await res.json();
     if (res.ok) {
-      status.style.color = 'var(--accent)';
-      status.textContent = `✓ ${data.imported||0} peserta ditambahkan, ${data.skipped||0} dilewati — ${file.name}`;
+      status.style.color = 'var(--mint)';
+      status.textContent = `${data.imported||0} peserta ditambahkan, ${data.skipped||0} dilewati — ${file.name}`;
       await loadPeserta();
     } else {
-      status.style.color = 'var(--deny)';
-      status.textContent = '✗ ' + (data.detail || 'Gagal import');
+      status.style.color = 'var(--rose)';
+      status.textContent = data.detail || 'Gagal import';
     }
   } catch (err) {
-    status.style.color = 'var(--deny)';
-    status.textContent = '✗ Error: ' + err.message;
+    status.style.color = 'var(--rose)';
+    status.textContent = 'Error: ' + err.message;
   }
   input.value = '';
   setTimeout(() => { status.style.display = 'none'; }, 6000);
@@ -830,22 +695,23 @@ function renderLog(list) {
     const ts     = (e.ts_ms !== null && e.ts_ms !== undefined && e.ts_ms !== '')
       ? (fmtMs(e.ts_ms) || '-')
       : legacyStamp(e.server_timestamp || e.timestamp);
-    const tokenColor = e.status === 'allowed' ? 'var(--accent)' : 'var(--warn)';
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>
         <span class="badge ${cls}">${esc(label)}</span>
         ${e.manual ? '<span class="manual-badge">MANUAL</span>' : ''}
       </td>
-      <td>Gate ${esc(e.gate_id)}</td>
+      <td class="cell-gate">Gate ${esc(e.gate_id)}</td>
       <td class="uid">${esc(e.ktp_uid)}</td>
-      <td style="color:var(--dim)">${esc(e.name || '-')}</td>
-      <td style="color:${tokenColor}">
-        ${e.token_left !== undefined && e.token_left !== null ? esc(e.token_left) : '-'}/${e.token_max !== undefined && e.token_max !== null ? esc(e.token_max) : '-'}
+      <td class="cell-name">${esc(e.name || '-')}</td>
+      <td>
+        <span class="token-val${e.status === 'denied_token_empty' ? ' empty' : ''}">
+          ${e.token_left !== undefined && e.token_left !== null ? esc(e.token_left) : '-'}/${e.token_max !== undefined && e.token_max !== null ? esc(e.token_max) : '-'}
+        </span>
       </td>
-      <td style="font-size:.65rem">${esc(ts)}</td>
-      <td style="color:${e.crc_valid?'var(--accent)':'var(--warn)'}">${e.crc_valid?'OK':'FAIL'}</td>
-      <td style="color:var(--info);font-size:.65rem">${e.manual ? esc(e.manual_reason || '-') : ''}</td>`;
+      <td class="cell-time">${esc(ts)}</td>
+      <td class="crc ${e.crc_valid ? 'ok' : 'fail'}">${e.crc_valid ? 'OK' : 'FAIL'}</td>
+      <td class="cell-note">${e.manual ? esc(e.manual_reason || '-') : ''}</td>`;
     tbody.appendChild(tr);
   }
 }
@@ -861,7 +727,7 @@ function checkFlushAll(input) {
 async function flushEvent() {
   const res = await fetch('/api/flush-event', { method: 'DELETE' });
   if (res.ok) {
-    showToast('Event log di-flush. Registrasi tetap ada.', 'var(--accent)');
+    showToast('Event log di-flush. Registrasi tetap ada.', 'var(--mint)');
     document.getElementById('flush-event-input').value = '';
     document.getElementById('flush-event-btn').disabled = true;
     allLog = [];
@@ -873,7 +739,7 @@ async function flushEvent() {
 async function flushAll() {
   const res = await fetch('/api/flush', { method: 'DELETE' });
   if (res.ok) {
-    showToast('Semua data di-flush.', 'var(--warn)');
+    showToast('Semua data di-flush.', 'var(--amber)');
     document.getElementById('flush-all-input').value = '';
     document.getElementById('flush-all-btn').disabled = true;
     allPeserta = []; allLog = [];
@@ -883,13 +749,13 @@ async function flushAll() {
 
 async function lockAll() {
   await fetch('/api/lockdown/0', { method: 'POST' });
-  showToast('Semua gate dikunci.', 'var(--deny)');
+  showToast('Semua gate dikunci.', 'var(--rose)');
   loadGateStatus();
 }
 
 async function unlockAll() {
   await fetch('/api/unlock/0', { method: 'POST' });
-  showToast('Semua gate dibuka.', 'var(--accent)');
+  showToast('Semua gate dibuka.', 'var(--mint)');
   loadGateStatus();
 }
 
@@ -901,11 +767,9 @@ async function loadGateStatus() {
     const entries = Object.entries(data);
     if (!entries.length) { el.textContent = 'Tidak ada gate terdaftar.'; return; }
     el.innerHTML = entries.map(([g, s]) => `
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:.4rem 0;border-bottom:1px solid var(--border)">
-        <span>${esc(String(g).replace('_',' '))}</span>
-        <span style="color:${s==='locked'?'var(--deny)':'var(--accent)'};font-weight:700;font-size:.6rem">
-          ${s === 'locked' ? '🔒 LOCKED' : '✓ OPEN'}
-        </span>
+      <div class="gate-status-row">
+        <span class="gate-name">${esc(String(g).replace('_',' '))}</span>
+        <span class="gate-state ${s === 'locked' ? 'locked' : 'open'}">${s === 'locked' ? 'LOCKED' : 'OPEN'}</span>
       </div>`).join('');
   } catch {}
 }
@@ -913,9 +777,9 @@ async function loadGateStatus() {
 // ── Helpers ───────────────────────────────────────────────────
 function showToast(msg, color) {
   const t = document.createElement('div');
-  t.style.cssText = `position:fixed;bottom:1.5rem;right:1.5rem;z-index:9999;
-    background:var(--surface);border:1px solid ${color};
-    padding:.75rem 1rem;font-size:.72rem;max-width:320px;color:${color}`;
+  t.className = 'toast';
+  t.style.borderColor = color;
+  t.style.color = color;
   t.textContent = msg;
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 4000);
@@ -934,19 +798,6 @@ function dateStamp() {
   const d = new Date();
   return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
 }
-
-// ── Theme ─────────────────────────────────────────────────────
-function setTheme(t) {
-  const light = t === 'light';
-  document.documentElement.classList.toggle('light', light);
-  localStorage.setItem('theme', t);
-  document.getElementById('theme-btn').textContent = light ? '🌙' : '☀️';
-}
-function toggleTheme() {
-  setTheme(document.documentElement.classList.contains('light') ? 'dark' : 'light');
-}
-const savedTheme = localStorage.getItem('theme') || 'light';
-setTheme(savedTheme);
 
 // ── Init ──────────────────────────────────────────────────────
 loadPeserta();
